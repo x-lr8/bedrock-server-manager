@@ -211,6 +211,14 @@ class Player(Base):
     )
 
 
+class ForgottenPlayer(Base):
+    """Digest-only marker preventing old logs from resurrecting deleted players."""
+
+    __tablename__ = "forgotten_players"
+
+    xuid_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
 class DiagnosticHistoryRow(Base):
     """Bounded sanitized diagnostic history, separate from domain and audit records."""
 

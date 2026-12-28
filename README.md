@@ -42,7 +42,24 @@ file. **Show Configured Only** hides unset fields without discarding edits.
 For an unknown option not present in the file or catalog, use the existing
 **Add Custom Property** controls.
 
-The Docker build applies the source patch in `patches/` to the pinned upstream
+### Friend management
+
+Open **Global Player Database** and enter a friend's Xbox gamertag. Choose
+the servers to allowlist them on, or register them without granting access.
+Their XUID appears automatically after their first Bedrock connection. There
+is no external identity lookup service. The original manual XUID form remains
+under Advanced, and known gamertags automatically fill the XUID in Access Control.
+
+Delete a player using the row's **Delete** button and confirmation dialog.
+By default this also removes matching allowlist and explicit permission
+entries on every installed server; uncheck that option for directory-only
+deletion. Bans, historical logs, and Minecraft world/player files are not
+deleted. A digest-only deletion marker prevents historical log scans from
+recreating a known XUID; a new connection or deliberate manual XUID registration
+can register it again. Restart running servers after removing access; deleting
+an entry does not immediately disconnect an online player.
+
+The Docker build applies the source patches in `patches/` to the pinned upstream
 `bsm-frontend` 1.4.0 release, tests the properties page, compiles it, and installs
 the resulting frontend wheel alongside the backend. The normal Python package
 install still uses the upstream frontend; use the fork's Docker image for this
@@ -53,6 +70,14 @@ To build the fork image locally from this repository:
 ```sh
 docker build -t bsm-show-all-fields:local --build-arg APP_VERSION=4.1.1+showall.1 .
 ```
+
+The fork's **Build and Publish Fork Image** workflow builds and smoke-tests the
+Docker image on every push to `main` (or on manual dispatch), then publishes
+`ghcr.io/x-lr8/bedrock-server-manager:latest` and a commit-specific
+`sha-<commit>` tag. Enable GitHub Actions for the fork if prompted.
+The GHCR package may initially be private; either authenticate your
+container registry client or make the package public in its package settings.
+Bump `BSM_BASE_VERSION` in the workflow when merging a newer upstream release.
 
 When deploying the custom image, retain the original BSM data volume, UID/GID,
 environment settings and port mappings. Back up the application data first.

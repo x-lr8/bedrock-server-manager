@@ -117,6 +117,29 @@ class ServerPermissions:
                     self.server.server_name,
                 )
 
+    async def remove_player_permission(self, xuid: str) -> bool:
+        """Remove an explicit permission entry without touching unrelated entries."""
+        if not xuid:
+            return False
+        path = self.server.paths.permissions_json_path
+        async with self.server.get_file_lock(path):
+            if not await aiofiles.ospath.isfile(path):
+                return False
+            try:
+                entries = [
+                    entry.model_dump(mode="json", exclude_unset=True)
+                    for entry in PERMISSIONS.validate_python(await load_json(path))
+                ]
+                updated = [entry for entry in entries if entry.get("xuid") != xuid]
+                if len(updated) == len(entries):
+                    return False
+                await save_json(updated, path, indent=4)
+                return True
+            except ValueError as e:
+                raise ConfigParseError("Invalid permissions configuration.") from e
+            except OSError as e:
+                raise FileOperationError("Failed to update permissions.") from e
+
     async def get_formatted_permissions(self, storage: Any) -> List[Dict[str, Any]]:
         """Return permissions and maps XUIDs to known player names asynchronously."""
         if not await aiofiles.ospath.isdir(self.server.paths.server_dir):

@@ -452,11 +452,26 @@ class Storage:
             self._scheduler_state = state
         return state
 
-    async def save_players(self, players_data: list[dict[str, str]]) -> int:
+    async def save_players(
+        self, players_data: list[dict[str, str]], *, from_history: bool = False
+    ) -> int:
         """Save player data to the database via player repository within a transaction."""
-        async with self.transaction() as session:
-            res = await self.player_repo.save_players(session, players_data)
-            return int(res)
+        async with self._write_scope():
+            async with self.transaction() as session:
+                res = await self.player_repo.save_players(
+                    session, players_data, from_history=from_history
+                )
+                return int(res)
+
+    async def add_pending_player(self, name: str) -> bool:
+        async with self._write_scope():
+            async with self.transaction() as session:
+                return await self.player_repo.add_pending_player(session, name)
+
+    async def delete_player(self, name: str, xuid: str) -> bool:
+        async with self._write_scope():
+            async with self.transaction() as session:
+                return await self.player_repo.delete_player(session, name, xuid)
 
     async def get_all_players(self) -> list[dict[str, str]]:
         """Return all known players from the database via player repository within a

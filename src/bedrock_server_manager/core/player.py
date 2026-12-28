@@ -115,7 +115,11 @@ async def discover_and_store_players(  # noqa: C901
         unique_players_to_save_map = {p["xuid"]: p for p in all_discovered_from_logs}
         unique_players_to_save_list = list(unique_players_to_save_map.values())
         try:
-            saved_count = int(await storage.save_players(unique_players_to_save_list))
+            saved_count = int(
+                await storage.save_players(
+                    unique_players_to_save_list, from_history=True
+                )
+            )
         except (FileOperationError, Exception) as e_save:
             log_operation_error(
                 logger,

@@ -135,7 +135,9 @@ class ServerAllowlist:
                 )
             return added_count
 
-    async def remove_from_allowlist(self, player_name_to_remove: str) -> bool:
+    async def remove_from_allowlist(
+        self, player_name_to_remove: str, *, identity_xuid: str | None = None
+    ) -> bool:
         """Remove a player from the allowlist asynchronously."""
         async with self.server.get_file_lock(self.server.paths.allowlist_json_path):
             if not isinstance(player_name_to_remove, str) or not player_name_to_remove:
@@ -158,7 +160,17 @@ class ServerAllowlist:
                 for p in current_allowlist
                 if not (
                     isinstance(p, dict)
-                    and p.get("name", "").lower() == name_lower_to_remove
+                    and (
+                        (
+                            identity_xuid is not None
+                            and bool(identity_xuid)
+                            and p.get("xuid") == identity_xuid
+                        )
+                        or (
+                            p.get("name", "").lower() == name_lower_to_remove
+                            and (identity_xuid is None or not p.get("xuid"))
+                        )
+                    )
                 )
             ]
             if len(updated_allowlist) < len(current_allowlist):

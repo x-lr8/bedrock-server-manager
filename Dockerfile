@@ -7,10 +7,14 @@ RUN apt-get update && \
 RUN git clone --depth 1 --branch 1.4.0 https://github.com/DMedina559/bsm-frontend.git . && \
     test "$(git rev-parse HEAD)" = "c1c2c0b1f1d3d3760942990328a3d0ef73e0d5b0"
 COPY patches/bsm-frontend-1.4.0-show-all-fields.patch /tmp/show-all-fields.patch
+COPY patches/bsm-frontend-1.4.0-friends.patch /tmp/friends.patch
 RUN git apply --check /tmp/show-all-fields.patch && \
     git apply /tmp/show-all-fields.patch && \
+    git apply --check /tmp/friends.patch && \
+    git apply /tmp/friends.patch && \
     npm ci --no-audit --no-fund && \
-    npm run test --workspace=bsm-frontend -- tests/unit/pages/ServerProperties.test.jsx && \
+    npm run api:check && \
+    npm run test --workspace=bsm-frontend -- tests/unit/pages/ServerProperties.test.jsx tests/unit/pages/GlobalPlayers.test.jsx tests/unit/pages/AccessControl.test.jsx && \
     npm run build:editable
 
 # Stage 2: Python Build
@@ -56,6 +60,7 @@ ENV PORT=11325
 
 # Expose ports
 EXPOSE 11325
+EXPOSE 19132/tcp
 EXPOSE 19132/udp
 EXPOSE 19133/udp
 
