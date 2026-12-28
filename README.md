@@ -100,6 +100,10 @@ references.
 
 ## Fork deployment and release workflow
 
+Custom Docker release tags (`vX.Y.Z-custom.N`) are intentionally excluded from
+Python package version discovery; the Docker workflows set explicit build
+versions.
+
 Use isolated production and development deployments when testing changes.
 This guidance is generic; deployment names, hostnames, IP addresses, internal
 storage paths, game worlds and network assignments belong in private operator
@@ -160,7 +164,7 @@ frontend patches against the new pinned frontend version.
 To build locally without publishing:
 
 ```sh
-docker build -t bsm-custom:local --build-arg APP_VERSION=4.1.1+local . 
+docker build -t bsm-custom:local --build-arg APP_VERSION=4.1.1+local .
 ```
 
 ### Development and release procedure

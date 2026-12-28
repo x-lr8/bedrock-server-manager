@@ -1,10 +1,10 @@
 """Server-local file operations using no-follow, descriptor-relative filesystem access."""
 
-from contextlib import contextmanager
 import hashlib
 import os
 import stat
 import uuid
+from contextlib import contextmanager
 from pathlib import PurePosixPath
 from typing import BinaryIO
 

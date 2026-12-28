@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=80.9", "setuptools_scm"]
+requires = ["setuptools>=80.9", "setuptools_scm>=9.2"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -156,6 +156,11 @@ exclude_lines = [
 
 [tool.setuptools_scm]
 local_scheme = "no-local-version"
+
+# The fork's human-readable Docker tags are not Python package versions.
+# Keep upstream version discovery and Docker's explicit version override intact.
+[tool.setuptools_scm.scm.git]
+describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--abbrev=40", "--match", "*[0-9]*", "--exclude", "*-custom.*"]
 
 [tool.black]
 target-version = ["py311", "py312", "py313", "py314"]

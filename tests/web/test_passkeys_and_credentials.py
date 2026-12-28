@@ -74,6 +74,7 @@ class FakeAuthenticator:
         self.credential_id_bytes = uuid.uuid4().bytes + uuid.uuid4().bytes
         self.credential_id = b64url_encode(self.credential_id_bytes)
         self.aaguid = uuid.UUID("00000000-0000-0000-0000-000000000001").bytes
+        self.private_key: ec.EllipticCurvePrivateKey | ed25519.Ed25519PrivateKey
         if alg == "ES256":
             self.private_key = ec.generate_private_key(ec.SECP256R1())
             numbers = self.private_key.public_key().public_numbers()
@@ -151,7 +152,7 @@ class FakeAuthenticator:
         flags = FLAG_UP | FLAG_BE | FLAG_BS | (FLAG_UV if uv else 0)
         auth_data = rp_id_hash + bytes([flags]) + struct.pack(">I", self.sign_count)
         signed_payload = auth_data + hashlib.sha256(client_data).digest()
-        if self.alg == "ES256":
+        if isinstance(self.private_key, ec.EllipticCurvePrivateKey):
             signature = self.private_key.sign(signed_payload, ec.ECDSA(hashes.SHA256()))
         else:
             signature = self.private_key.sign(signed_payload)

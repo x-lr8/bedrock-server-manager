@@ -14,6 +14,8 @@ repos:
     rev: v6.0.0
     hooks:
       - id: trailing-whitespace
+        # Preserve the required space on empty unified-diff context lines.
+        exclude: '^patches/.*\.patch$'
       - id: end-of-file-fixer
       - id: check-yaml
       - id: check-added-large-files

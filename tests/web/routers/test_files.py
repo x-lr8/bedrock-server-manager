@@ -1,13 +1,21 @@
+import os
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
+
+HAS_SAFE_FILE_DESCRIPTORS = hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY")
+requires_safe_file_descriptors = pytest.mark.skipif(
+    not HAS_SAFE_FILE_DESCRIPTORS,
+    reason="File Manager deliberately requires POSIX no-follow directory descriptors",
+)
 
 
 def route(server, suffix=""):
     return f"/api/server/{server.server_name}/files{suffix}"
 
 
+@requires_safe_file_descriptors
 async def test_file_manager_roundtrip(admin_auth_client, real_bedrock_server):
     client, server = admin_auth_client, real_bedrock_server
     root = Path(server.paths.server_dir)
@@ -104,6 +112,7 @@ async def test_protected_paths(admin_auth_client, real_bedrock_server, path):
     assert response.status_code in {400, 403}, response.text
 
 
+@requires_safe_file_descriptors
 async def test_symlinks_and_hardlinks_blocked(
     admin_auth_client, real_bedrock_server, tmp_path
 ):
@@ -126,6 +135,7 @@ async def test_symlinks_and_hardlinks_blocked(
     assert outside.read_text() == "private"
 
 
+@requires_safe_file_descriptors
 async def test_running_server_and_non_admin_blocked(
     admin_auth_client, auth_client, unauth_client, real_bedrock_server, monkeypatch
 ):
@@ -142,6 +152,7 @@ async def test_running_server_and_non_admin_blocked(
     assert not (Path(real_bedrock_server.paths.server_dir) / "no.txt").exists()
 
 
+@requires_safe_file_descriptors
 async def test_limits_and_empty_folder_delete(
     admin_auth_client, real_bedrock_server, monkeypatch
 ):
@@ -165,6 +176,7 @@ async def test_limits_and_empty_folder_delete(
     assert not (root / "huge.txt").exists()
 
 
+@requires_safe_file_descriptors
 async def test_move_folder_and_protect_contained_database(
     admin_auth_client, real_bedrock_server
 ):
@@ -185,6 +197,7 @@ async def test_move_folder_and_protect_contained_database(
     assert (root / "notes copy" / "db").is_dir()
 
 
+@requires_safe_file_descriptors
 async def test_binary_file_download_only(admin_auth_client, real_bedrock_server):
     root = Path(real_bedrock_server.paths.server_dir)
     (root / "data.bin").write_bytes(b"\x00\xff")
@@ -196,3 +209,19 @@ async def test_binary_file_download_only(admin_auth_client, real_bedrock_server)
         base + "/download", params={"path": "data.bin"}
     )
     assert result.content == b"\x00\xff"
+
+
+@pytest.mark.skipif(
+    HAS_SAFE_FILE_DESCRIPTORS, reason="Unsupported-platform behavior only"
+)
+async def test_file_manager_unavailable_on_unsupported_platform(
+    admin_auth_client, auth_client, unauth_client, real_bedrock_server
+):
+    base = route(real_bedrock_server)
+    assert (await unauth_client.get(base)).status_code == 401
+    assert (await auth_client.get(base)).status_code == 403
+    response = await admin_auth_client.get(base)
+    assert response.status_code == 501, response.text
+    response = await admin_auth_client.post(base + "/create", json={"path": "no.txt"})
+    assert response.status_code == 501, response.text
+    assert not (Path(real_bedrock_server.paths.server_dir) / "no.txt").exists()
