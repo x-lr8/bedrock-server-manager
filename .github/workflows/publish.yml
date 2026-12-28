@@ -14,12 +14,18 @@ concurrency:
 
 jobs:
   lint:
+    # The fork publishes through its own Docker workflows.
+    if: github.repository != 'x-lr8/bedrock-server-manager'
     uses: ./.github/workflows/lint.yml
 
   validate:
+    # The fork publishes through its own Docker workflows.
+    if: github.repository != 'x-lr8/bedrock-server-manager'
     uses: ./.github/workflows/build-test.yml
 
   pypi:
+    # The fork publishes through its own Docker workflows.
+    if: github.repository != 'x-lr8/bedrock-server-manager'
     needs: [lint, validate]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -54,6 +60,8 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
 
   docker:
+    # The fork publishes through its own Docker workflows.
+    if: github.repository != 'x-lr8/bedrock-server-manager'
     needs: [lint, validate]
     runs-on: ubuntu-latest
     timeout-minutes: 25
