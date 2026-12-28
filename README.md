@@ -32,6 +32,34 @@ Quick links:
 - [Web Interface](https://bedrock-server-manager.readthedocs.io/en/latest/web/general.html)
 - [Plugins](https://bedrock-server-manager.readthedocs.io/en/latest/plugins/introduction.html)
 
+## Fork enhancement: Show All Fields
+
+On **Selected Server → Properties**, choose **Show All Fields** to reveal the
+known Bedrock settings and commented-out assignments from that server's
+`server.properties`. Use **Configure** on an unset property, edit its value,
+then use **Save Changes**. Merely showing the fields never adds them to the
+file. **Show Configured Only** hides unset fields without discarding edits.
+For an unknown option not present in the file or catalog, use the existing
+**Add Custom Property** controls.
+
+The Docker build applies the source patch in `patches/` to the pinned upstream
+`bsm-frontend` 1.4.0 release, tests the properties page, compiles it, and installs
+the resulting frontend wheel alongside the backend. The normal Python package
+install still uses the upstream frontend; use the fork's Docker image for this
+enhancement.
+
+To build the fork image locally from this repository:
+
+```sh
+docker build -t bsm-show-all-fields:local --build-arg APP_VERSION=4.1.1+showall.1 .
+```
+
+When deploying the custom image, retain the original BSM data volume, UID/GID,
+environment settings and port mappings. Back up the application data first.
+The enhancement does not require changing server ports or world data. The
+frontend patch is intentionally pinned to 1.4.0 and should be rebased when the
+frontend dependency is upgraded.
+
 # Project Images
 
 <div style="text-align: center;">

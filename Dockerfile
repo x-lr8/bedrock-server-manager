@@ -1,4 +1,19 @@
-# Stage 1: Python Build
+# Build the matching frontend release with the fork's source-level patch.
+FROM node:24-bookworm-slim AS frontend-builder
+WORKDIR /frontend
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends git ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+RUN git clone --depth 1 --branch 1.4.0 https://github.com/DMedina559/bsm-frontend.git . && \
+    test "$(git rev-parse HEAD)" = "c1c2c0b1f1d3d3760942990328a3d0ef73e0d5b0"
+COPY patches/bsm-frontend-1.4.0-show-all-fields.patch /tmp/show-all-fields.patch
+RUN git apply --check /tmp/show-all-fields.patch && \
+    git apply /tmp/show-all-fields.patch && \
+    npm ci --no-audit --no-fund && \
+    npm run test --workspace=bsm-frontend -- tests/unit/pages/ServerProperties.test.jsx && \
+    npm run build:editable
+
+# Stage 2: Python Build
 FROM python:3.14-slim AS python-builder
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
@@ -13,8 +28,10 @@ RUN pip install --upgrade pip build
 ARG APP_VERSION=0.0.0
 ENV SETUPTOOLS_SCM_PRETEND_VERSION=${APP_VERSION}
 RUN python -m build
+COPY --from=frontend-builder /frontend/python/ /frontend-python/
+RUN SETUPTOOLS_SCM_PRETEND_VERSION=1.4.0 python -m build --wheel --outdir /app/dist /frontend-python
 
-# Stage 2: Final Python Application
+# Stage 3: Final Python Application
 FROM python:3.14-slim
 WORKDIR /app
 # Install system dependencies and upgrade to patch vulnerabilities
@@ -28,9 +45,9 @@ RUN apt-get update && \
 # Copy built wheel from builder stage
 COPY --from=python-builder /app/dist/ /app/dist/
 
-# Upgrade pip and install the package (this will pull bsm-frontend from PyPI)
+# Install both local wheels so the patched UI is used instead of PyPI frontend.
 RUN pip install --upgrade pip && \
-    pip install --upgrade --force --no-cache-dir $(ls /app/dist/*.whl)[mysql,mariadb,postgresql] && \
+    pip install --upgrade --force --no-cache-dir $(ls /app/dist/bedrock_server_manager-*.whl)[mysql,mariadb,postgresql] /app/dist/bsm_frontend-*.whl && \
     rm -rf /app/dist
 
 # Set default environment variables
