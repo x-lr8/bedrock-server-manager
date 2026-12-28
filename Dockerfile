@@ -9,15 +9,18 @@ RUN git clone --depth 1 --branch 1.4.0 https://github.com/DMedina559/bsm-fronten
 COPY patches/bsm-frontend-1.4.0-show-all-fields.patch /tmp/show-all-fields.patch
 COPY patches/bsm-frontend-1.4.0-friends.patch /tmp/friends.patch
 COPY patches/bsm-frontend-1.4.0-files.patch /tmp/files.patch
+COPY patches/bsm-frontend-1.4.0-server-names.patch /tmp/server-names.patch
 RUN git apply --check /tmp/show-all-fields.patch && \
     git apply /tmp/show-all-fields.patch && \
     git apply --check /tmp/friends.patch && \
     git apply /tmp/friends.patch && \
     git apply --check /tmp/files.patch && \
     git apply /tmp/files.patch && \
+    git apply --check /tmp/server-names.patch && \
+    git apply /tmp/server-names.patch && \
     npm ci --no-audit --no-fund && \
     npm run api:check && \
-    npm run test --workspace=bsm-frontend -- tests/unit/pages/ServerProperties.test.jsx tests/unit/pages/GlobalPlayers.test.jsx tests/unit/pages/AccessControl.test.jsx tests/unit/pages/FileManager.test.jsx && \
+    npm run test --workspace=bsm-frontend -- tests/unit/pages/ServerProperties.test.jsx tests/unit/pages/GlobalPlayers.test.jsx tests/unit/pages/AccessControl.test.jsx tests/unit/pages/FileManager.test.jsx tests/unit/pages/Overview.test.jsx tests/unit/components/Sidebar.test.jsx tests/unit/pages/ServerConfig.test.jsx tests/unit/pages/Backups.test.jsx tests/unit/pages/Monitor.test.jsx tests/unit/pages/Content.test.jsx tests/unit/pages/OnlinePlayers.test.jsx && \
     npm run build:editable
 
 # Stage 2: Python Build

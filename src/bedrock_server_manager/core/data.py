@@ -25,6 +25,7 @@ class PlayerRecord(PersistentRecord):
 class SummaryRecord(PersistentRecord):
     players_available: bool = True
     name: str
+    display_name: str | None = None
     status: str
     version: str
     player_count: int = Field(ge=0)

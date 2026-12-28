@@ -84,6 +84,20 @@ existing Backups page, including archive import/export, is unchanged.
   contents cannot be moved. Use Content or Backups for world migration/recovery.
 - Take a recovery point using the existing backup system before important edits.
 
+### Rename Server (display name)
+
+On **Overview**, open the server card's three-dot menu and choose **Rename
+Server**. Enter a friendly display name (up to 80 characters), or leave the
+field blank to restore the original name. The display name appears in the
+fleet, workspace dropdown and selected-server headings.
+
+This uses the existing server-configuration permission and persists the
+label in the server's custom BSM settings. The internal server ID, world
+directory, backups, permissions, schedules, Minecraft server name and game
+ports are unchanged; no game server restart or database migration is needed.
+Existing instance IDs remain visible in the rename dialog and operational
+references.
+
 ## Fork deployment and release workflow
 
 Use isolated production and development deployments when testing changes.
@@ -127,7 +141,7 @@ A rolling registry tag does not automatically update an existing container.
 Both workflows use separate concurrency groups and explicit repository/branch
 guards. They run the targeted backend regression tests, build the Docker image
 with the patched frontend, smoke-test the installed application and the
-Show All Fields, Add Friend, and File Manager UI assets, and publish to GHCR
+Show All Fields, Add Friend, File Manager, and Rename Server UI assets, and publish to GHCR
 only after those checks pass. The dev workflow never writes `latest`,
 production's `sha-*` tags, or custom release tags. The production release
 job promotes an existing tested SHA manifest to the matching Git release tag,

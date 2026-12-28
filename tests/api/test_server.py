@@ -183,3 +183,42 @@ async def test_process_status_is_separate_from_summary(
     assert not stopped.process.running
     assert not stopped.process.command_available
     assert stopped.process.exit.code is not None
+
+
+async def test_display_name_survives_reload_without_changing_world(
+    app_context, populated_server
+):
+    server = populated_server
+    name = server.server_name
+    directory = Path(server.paths.server_dir)
+    snapshot = await server.backups.create_snapshot(mode="full")
+    backup_dir = Path(server.backups.server_backup_directory)
+    backup_file = backup_dir / snapshot.filename
+    backup_bytes = backup_file.read_bytes()
+    before = {
+        p.relative_to(directory): p.read_bytes()
+        for p in directory.rglob("*")
+        if p.is_file()
+    }
+    assert (await server.get_summary_info()).display_name is None
+    await set_server_setting(
+        SetServerSettingRequest(
+            server_name=name, key="custom.bsm_display_name", value="Example Survival"
+        ),
+        app_context=app_context,
+    )
+    await app_context.reload()
+    summary = await server.get_summary_info()
+    assert summary.name == name
+    assert summary.display_name == "Example Survival"
+    assert Path(server.paths.server_dir) == directory
+    assert Path(server.backups.server_backup_directory) == backup_dir
+    assert backup_file.read_bytes() == backup_bytes
+    assert snapshot.backup_id in {
+        item.backup_id for item in await server.backups.list_snapshots()
+    }
+    assert {
+        p.relative_to(directory): p.read_bytes()
+        for p in directory.rglob("*")
+        if p.is_file()
+    } == before

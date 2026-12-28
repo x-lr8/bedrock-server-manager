@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from pydantic import JsonValue
 
 from ..error import ConfigParseError, UserInputError
+from ..state.display_name import DISPLAY_NAME_KEY, display_name_or_none
 from .data import PlayerRecord, SummaryRecord
 from .server.addon import ServerAddons
 from .server.allowlist import ServerAllowlist
@@ -177,6 +178,9 @@ class BedrockServer(ServerResources):
         runtime = self._runtime_state.get_server_runtime(self.server_name)
         return SummaryRecord(
             name=self.server_name,
+            display_name=display_name_or_none(
+                self.configuration.snapshot().custom.get(DISPLAY_NAME_KEY)
+            ),
             status=status,
             version=await self.get_version(),
             players_available=runtime.players_available,

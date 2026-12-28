@@ -10,6 +10,7 @@ from pydantic import JsonValue
 from ..error import ConfigParseError
 from ..models.common import BanMutation
 from ..state.changeset import ChangeSet
+from ..state.display_name import DISPLAY_NAME_KEY, normalize_display_name
 from ..state.models import BanItem, ServerConfigState
 from ..state.updates import ServerUpdate
 
@@ -96,6 +97,10 @@ class ServerService:
         self, server_name: str, key: str, value: JsonValue
     ) -> None:
         """Apply a single configuration path to the latest validated snapshot."""
+        if key == f"custom.{DISPLAY_NAME_KEY}":
+            value = normalize_display_name(value)
+        elif key.startswith(f"custom.{DISPLAY_NAME_KEY}."):
+            raise ConfigParseError("Display name is a single text setting.")
         parts = key.split(".")
         roots = {
             "server_info": {"installed_version", "status"},

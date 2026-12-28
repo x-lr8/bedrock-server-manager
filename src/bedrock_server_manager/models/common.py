@@ -406,6 +406,7 @@ class PlayerInfo(APIResponse):
 class ServerSummary(StateRevision):
     players_available: bool = True
     name: str
+    display_name: str | None = None
     status: str
     version: str
     player_count: int = Field(default=0, ge=0)

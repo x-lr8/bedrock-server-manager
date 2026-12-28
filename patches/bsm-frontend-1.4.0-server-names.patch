@@ -1,0 +1,786 @@
+diff --git a/frontend/src/app/offlineFleet.js b/frontend/src/app/offlineFleet.js
+index 0c678a3..b407750 100644
+--- a/frontend/src/app/offlineFleet.js
++++ b/frontend/src/app/offlineFleet.js
+@@ -3,7 +3,7 @@ const DAY = 24 * 60 * 60 * 1000;
+ const validServer = (server) =>
+   typeof server?.name === "string" &&
+   server.name.length > 0 &&
+-  ["status", "version"].every(
++  ["status", "version", "display_name"].every(
+     (key) => server[key] == null || typeof server[key] === "string",
+   ) &&
+   (server.player_count == null ||
+@@ -11,8 +11,11 @@ const validServer = (server) =>
+ /** Explicit allowlist: never persist player identities, properties or credentials. */
+ export function cacheFleet(identity, data) {
+   const servers = data.servers.map(
+-    ({ name, status, version, player_count }) => ({
++    ({ name, display_name, status, version, player_count }) => ({
+       name,
++      ...(typeof display_name === "string" && display_name
++        ? { display_name }
++        : {}),
+       status,
+       version,
+       player_count,
+diff --git a/frontend/src/components/Sidebar.jsx b/frontend/src/components/Sidebar.jsx
+index db8f40f..7f28606 100644
+--- a/frontend/src/components/Sidebar.jsx
++++ b/frontend/src/components/Sidebar.jsx
+@@ -337,7 +337,7 @@ const Sidebar = ({ mobileOpen, setMobileOpen }) => {
+                 </option>
+                 {servers.map((server) => (
+                   <option key={server.name} value={server.name}>
+-                    {server.name}
++                    {server.display_name || server.name}
+                   </option>
+                 ))}
+               </select>
+diff --git a/frontend/src/components/server/ServerCard.jsx b/frontend/src/components/server/ServerCard.jsx
+index 3b5c52b..6e869d2 100644
+--- a/frontend/src/components/server/ServerCard.jsx
++++ b/frontend/src/components/server/ServerCard.jsx
+@@ -62,8 +62,10 @@ function ServerCard({
+   onAction,
+   onUpdate,
+   onCommand,
++  onRename,
+ }) {
+   const online = useOnline();
++  const displayName = server.display_name || server.name;
+   const {
+     data: propertyData,
+     isPending: portsPending,
+@@ -102,13 +104,13 @@ function ServerCard({
+   return (
+     <article
+       className="server-card overview-server-card"
+-      aria-label={`${server.name} server`}
++      aria-label={`${displayName} server`}
+     >
+       <button
+         type="button"
+         className="server-card-open"
+         onClick={() => onOpen(server.name)}
+-        aria-label={`Open ${server.name} monitor`}
++        aria-label={`Open ${displayName} monitor`}
+       />
+       <div className="card-header overview-card-header">
+         <ResourceIcon
+@@ -120,13 +122,22 @@ function ServerCard({
+           )}
+         />
+         <div className="overview-server-identity">
+-          <h3>{server.name}</h3>
++          <h3 title={server.name}>{displayName}</h3>
+           <div className={`overview-server-status overview-status-${status}`}>
+             <span className="overview-status-dot" aria-hidden="true" />
+             <span>{status.toUpperCase()}</span>
+           </div>
+         </div>
+-        <ServerCardMenu serverName={server.name} onNavigate={onOpen} />
++        <ServerCardMenu
++          serverName={server.name}
++          displayName={displayName}
++          onNavigate={onOpen}
++          onRename={
++            online && !busy && onRename
++              ? () => onRename(server.name, server.display_name || "")
++              : undefined
++          }
++        />
+       </div>
+       <div className="card-body overview-card-body">
+         <div className="overview-detail-row">
+@@ -136,7 +147,7 @@ function ServerCard({
+         {isAdmin && (
+           <div
+             className="overview-detail-row"
+-            aria-label={`${server.name} ports`}
++            aria-label={`${displayName} ports`}
+           >
+             <span>Ports</span>
+             <strong
+@@ -169,7 +180,7 @@ function ServerCard({
+       </div>
+       <div
+         className="card-actions overview-card-actions"
+-        aria-label={`${server.name} quick actions`}
++        aria-label={`${displayName} quick actions`}
+       >
+         {actions.map((action) => {
+           const { Icon, label, title, className } = actionDefinitions[action];
+@@ -193,8 +204,8 @@ function ServerCard({
+               title={title}
+               aria-label={
+                 action === "command"
+-                  ? `Send command to ${server.name}`
+-                  : `${label} ${server.name}`
++                  ? `Send command to ${displayName}`
++                  : `${label} ${displayName}`
+               }
+               disabled={disabled}
+               onClick={(event) => performAction(event, action)}
+diff --git a/frontend/src/components/server/ServerCardMenu.jsx b/frontend/src/components/server/ServerCardMenu.jsx
+index 4f3778c..b360fdf 100644
+--- a/frontend/src/components/server/ServerCardMenu.jsx
++++ b/frontend/src/components/server/ServerCardMenu.jsx
+@@ -1,5 +1,12 @@
+ import { useEffect, useId, useRef, useState } from "react";
+-import { MoreVertical, Wrench, Settings, Shield, Database } from "lucide-react";
++import {
++  MoreVertical,
++  Wrench,
++  Settings,
++  Shield,
++  Database,
++  Pencil,
++} from "lucide-react";
+ 
+ const shortcuts = [
+   { label: "Settings", path: "/server-config", Icon: Wrench },
+@@ -8,7 +15,12 @@ const shortcuts = [
+   { label: "Backups", path: "/backups", Icon: Database },
+ ];
+ 
+-export default function ServerCardMenu({ serverName, onNavigate }) {
++export default function ServerCardMenu({
++  serverName,
++  displayName = serverName,
++  onNavigate,
++  onRename,
++}) {
+   const [open, setOpen] = useState(false);
+   const panelId = useId();
+   const containerRef = useRef(null);
+@@ -44,7 +56,7 @@ export default function ServerCardMenu({ serverName, onNavigate }) {
+         ref={triggerRef}
+         type="button"
+         className="icon-button server-card-menu-trigger"
+-        aria-label={`More options for ${serverName}`}
++        aria-label={`More options for ${displayName}`}
+         aria-expanded={open}
+         aria-controls={panelId}
+         onClick={() => setOpen((previous) => !previous)}
+@@ -55,8 +67,20 @@ export default function ServerCardMenu({ serverName, onNavigate }) {
+         <nav
+           id={panelId}
+           className="server-card-menu-panel"
+-          aria-label={`${serverName} shortcuts`}
++          aria-label={`${displayName} shortcuts`}
+         >
++          {onRename && (
++            <button
++              type="button"
++              onClick={() => {
++                setOpen(false);
++                onRename();
++              }}
++            >
++              <Pencil size={16} aria-hidden="true" />
++              Rename Server
++            </button>
++          )}
+           {shortcuts.map(({ label, path, Icon }) => (
+             <button
+               key={path}
+diff --git a/frontend/src/contexts/ServerContext.jsx b/frontend/src/contexts/ServerContext.jsx
+index 0dfca96..7c44b75 100644
+--- a/frontend/src/contexts/ServerContext.jsx
++++ b/frontend/src/contexts/ServerContext.jsx
+@@ -177,6 +177,9 @@ export const ServerProvider = ({ children }) => {
+       servers,
+       offlineSnapshot: serverQuery.data?.offline ?? null,
+       selectedServer: currentSelection,
++      selectedServerDisplayName:
++        servers.find((server) => server.name === currentSelection)
++          ?.display_name || currentSelection,
+       setSelectedServer,
+       loading: identity !== null && serverQuery.isPending,
+       error: serverQuery.error?.message ?? null,
+diff --git a/frontend/src/layouts/Layout.jsx b/frontend/src/layouts/Layout.jsx
+index 7355e4d..2964a1a 100644
+--- a/frontend/src/layouts/Layout.jsx
++++ b/frontend/src/layouts/Layout.jsx
+@@ -46,7 +46,8 @@ const Layout = () => {
+   }, []);
+   const { pathname } = useLocation();
+   const { user } = useAuth();
+-  const { selectedServer, offlineSnapshot } = useServer();
++  const { selectedServer, selectedServerDisplayName, offlineSnapshot } =
++    useServer();
+   const online = useOnline();
+   const { isConnected, isFallback } = useWebSocket();
+   const [group, title, description] = PAGE_INFO[pathname] || [
+@@ -149,7 +150,9 @@ const Layout = () => {
+               <span>{description}</span>
+               {group === "Selected server" && (
+                 <span className="workspace-server">
+-                  {selectedServer || "No server selected"}
++                  {selectedServerDisplayName ||
++                    selectedServer ||
++                    "No server selected"}
+                 </span>
+               )}
+             </div>
+diff --git a/frontend/src/pages/AccessControl.jsx b/frontend/src/pages/AccessControl.jsx
+index 9ba1040..91a8252 100644
+--- a/frontend/src/pages/AccessControl.jsx
++++ b/frontend/src/pages/AccessControl.jsx
+@@ -22,7 +22,7 @@ import { useToast } from "../contexts/ToastContext";
+ import { logger } from "../utils/logger";
+ const AccessControl = () => {
+   const { confirmAction } = useDialog();
+-  const { selectedServer } = useServer();
++  const { selectedServer, selectedServerDisplayName } = useServer();
+   const [activeTab, setActiveTab] = useState("allowlist");
+   const resourceQuery = useResourceQuery(
+     "access",
+@@ -272,7 +272,7 @@ const AccessControl = () => {
+     <div className="container">
+       <QueryStatus query={resourceQuery} />
+       <div className="header">
+-        <h1>Access Control: {selectedServer}</h1>
++        <h1>Access Control: {selectedServerDisplayName || selectedServer}</h1>
+         <div
+           style={{
+             display: "flex",
+diff --git a/frontend/src/pages/Backups.jsx b/frontend/src/pages/Backups.jsx
+index 5827bf1..3243bca 100644
+--- a/frontend/src/pages/Backups.jsx
++++ b/frontend/src/pages/Backups.jsx
+@@ -80,7 +80,12 @@ function ServerBackups({ prepared, onPrepared }) {
+   const bytes = (value) =>
+     formatByteValue(value, units.memory, units.precision);
+   const { date } = useTimeFormat();
+-  const { selectedServer, setSelectedServer, refreshServers } = useServer();
++  const {
++    selectedServer,
++    selectedServerDisplayName,
++    setSelectedServer,
++    refreshServers,
++  } = useServer();
+   const { sessionGeneration } = useAuth();
+   const { can } = useAccess();
+   const { confirmAction } = useDialog();
+@@ -392,7 +397,8 @@ function ServerBackups({ prepared, onPrepared }) {
+       <div className="header">
+         <div>
+           <h1>
+-            <Archive size={24} /> Backups: {selectedServer}
++            <Archive size={24} /> Backups:{" "}
++            {selectedServerDisplayName || selectedServer}
+           </h1>
+           <p className="backup-page-subtitle">
+             Create, inspect and restore recovery points.
+diff --git a/frontend/src/pages/Content.jsx b/frontend/src/pages/Content.jsx
+index ef0ea03..6193fc3 100644
+--- a/frontend/src/pages/Content.jsx
++++ b/frontend/src/pages/Content.jsx
+@@ -42,7 +42,7 @@ const addonOrder = (addons) =>
+   );
+ const Content = () => {
+   const { confirmAction } = useDialog();
+-  const { selectedServer } = useServer();
++  const { selectedServer, selectedServerDisplayName } = useServer();
+   const [activeTab, setActiveTab] = useState("worlds");
+   const contentQuery = useResourceQuery(
+     "content",
+@@ -604,7 +604,7 @@ const Content = () => {
+             margin: 0,
+           }}
+         >
+-          Content Management: {selectedServer}
++          Content Management: {selectedServerDisplayName || selectedServer}
+         </h1>
+         <div
+           style={{
+@@ -679,7 +679,12 @@ const Content = () => {
+       {/* Manage Addons Modal */}
+       {isAddonModalOpen && (
+         <Modal
+-          title={<>Manage Installed Addons: {selectedServer}</>}
++          title={
++            <>
++              Manage Installed Addons:{" "}
++              {selectedServerDisplayName || selectedServer}
++            </>
++          }
+           onClose={handleCloseAddonModal}
+           closeDisabled={actionLoading}
+           className="addon-dialog"
+diff --git a/frontend/src/pages/FileManager.jsx b/frontend/src/pages/FileManager.jsx
+index 505c614..d0f0cee 100644
+--- a/frontend/src/pages/FileManager.jsx
++++ b/frontend/src/pages/FileManager.jsx
+@@ -40,17 +40,18 @@ const sizeLabel = (bytes) =>
+       : (bytes / 1048576).toFixed(1) + " MiB";
+ 
+ export default function FileManager() {
+-  const { selectedServer } = useServer();
++  const { selectedServer, selectedServerDisplayName } = useServer();
+   const { sessionGeneration } = useAuth();
+   return (
+     <ServerFiles
+       key={`${sessionGeneration}:${selectedServer}`}
+       server={selectedServer}
++      displayName={selectedServerDisplayName || selectedServer}
+     />
+   );
+ }
+ 
+-function ServerFiles({ server }) {
++function ServerFiles({ server, displayName }) {
+   const { can, loading: accessLoading } = useAccess();
+   const { sessionGeneration } = useAuth();
+   const { confirmAction } = useDialog();
+@@ -266,7 +267,7 @@ function ServerFiles({ server }) {
+     <section className="file-manager">
+       <header className="fm-header">
+         <div>
+-          <h1>File Manager: {server}</h1>
++          <h1>File Manager: {displayName}</h1>
+           <p>
+             Browse server files. Stop the selected server before making changes
+             or downloading.
+diff --git a/frontend/src/pages/GlobalPlayers.jsx b/frontend/src/pages/GlobalPlayers.jsx
+index 931f6a2..fd3bee8 100644
+--- a/frontend/src/pages/GlobalPlayers.jsx
++++ b/frontend/src/pages/GlobalPlayers.jsx
+@@ -245,7 +245,7 @@ const GlobalPlayers = () => {
+                     )
+                   }
+                 />{" "}
+-                {server.name}
++                {server.display_name || server.name}
+               </label>
+             ))}
+           </fieldset>
+diff --git a/frontend/src/pages/Instances.jsx b/frontend/src/pages/Instances.jsx
+index 9493f3f..a003e42 100644
+--- a/frontend/src/pages/Instances.jsx
++++ b/frontend/src/pages/Instances.jsx
+@@ -249,7 +249,9 @@ function InstanceCard({
+                   className={`instance-server-dot ${running(server) ? "running" : ""}`}
+                 />
+                 <div>
+-                  <strong>{server.name}</strong>
++                  <strong title={server.name}>
++                    {server.display_name || server.name}
++                  </strong>
+                   <small>{profile.name}</small>
+                   <small>
+                     {server.status ?? "Unknown"}
+diff --git a/frontend/src/pages/Monitor.jsx b/frontend/src/pages/Monitor.jsx
+index 4dd53b4..4553d0c 100644
+--- a/frontend/src/pages/Monitor.jsx
++++ b/frontend/src/pages/Monitor.jsx
+@@ -42,7 +42,7 @@ const Monitor = () => {
+     unsubscribe,
+     addMessageListener,
+   } = useWebSocket();
+-  const { selectedServer, servers } = useServer();
++  const { selectedServer, selectedServerDisplayName, servers } = useServer();
+   const { addToast } = useToast();
+   const monitorQuery = useResourceQuery("monitor", selectedServer, {
+     refetchInterval: isFallback ? 2000 : false,
+@@ -247,7 +247,7 @@ const Monitor = () => {
+       <QueryStatus query={monitorQuery} />
+       <div className="monitor-heading">
+         <div>
+-          <h1>Server Monitor: {selectedServer}</h1>
++          <h1>Server Monitor: {selectedServerDisplayName || selectedServer}</h1>
+           <div className="monitor-state">
+             <span
+               className={`status-indicator ${
+diff --git a/frontend/src/pages/OnlinePlayers.jsx b/frontend/src/pages/OnlinePlayers.jsx
+index 94543f6..a485457 100644
+--- a/frontend/src/pages/OnlinePlayers.jsx
++++ b/frontend/src/pages/OnlinePlayers.jsx
+@@ -9,7 +9,7 @@ import { useToast } from "../contexts/ToastContext";
+ import { logger } from "../utils/logger";
+ import { Users, X, ArrowRightLeft, UserMinus, Ban } from "lucide-react";
+ const OnlinePlayersWorkspace = () => {
+-  const { selectedServer, servers } = useServer();
++  const { selectedServer, selectedServerDisplayName, servers } = useServer();
+   const { addToast } = useToast();
+ 
+   // Modals state
+@@ -195,7 +195,7 @@ const OnlinePlayersWorkspace = () => {
+   return (
+     <div className="container">
+       <div className="header">
+-        <h1>Online Players: {selectedServer}</h1>
++        <h1>Online Players: {selectedServerDisplayName || selectedServer}</h1>
+         <div
+           className="status-text"
+           style={{
+diff --git a/frontend/src/pages/Overview.jsx b/frontend/src/pages/Overview.jsx
+index c3401c7..dfa4e2a 100644
+--- a/frontend/src/pages/Overview.jsx
++++ b/frontend/src/pages/Overview.jsx
+@@ -5,6 +5,7 @@ import { useResourceMutation } from "../app/resourceQueries";
+ import { queryKeys } from "../app/queryKeys";
+ import { usePreference } from "../app/usePreference";
+ import "./Overview.css";
++import Modal from "../components/Modal";
+ import ApplicationHealth from "../components/metrics/ApplicationHealth";
+ import ApplicationMetricsSummary from "../components/metrics/ApplicationMetricsSummary";
+ import { ConnectedServerCard as ServerCard } from "../components/server/ServerCard";
+@@ -41,6 +42,8 @@ const Overview = () => {
+   const { isConnected, reconnect } = useWebSocket();
+   const navigate = useNavigate();
+   const [refreshing, setRefreshing] = useState(false);
++  const [rename, setRename] = useState(null);
++  const [renaming, setRenaming] = useState(false);
+   const [layout, updateLayout] = usePreference("overviewLayout", "grid");
+   const [sort, setSort] = usePreference("serverSort", {
+     key: "name",
+@@ -194,6 +197,27 @@ const Overview = () => {
+       );
+     }
+   });
++  const saveDisplayName = async (event) => {
++    event.preventDefault();
++    if (!rename || renaming || !can("set_server_setting", rename.serverName))
++      return;
++    setRenaming(true);
++    try {
++      await writeOperation("set_server_setting", {
++        path: { server_name: rename.serverName },
++        body: {
++          key: "custom.bsm_display_name",
++          value: rename.value.trim() || null,
++        },
++      });
++      setRename(null);
++      addToast("Server display name saved.", "success");
++    } catch (error) {
++      addToast(error.message || "Could not save display name.", "error");
++    } finally {
++      setRenaming(false);
++    }
++  };
+   const unavailable = (loading || error) && servers.length === 0;
+   return (
+     <div className="container workspace-overview">
+@@ -320,10 +344,67 @@ const Overview = () => {
+               onAction={handleAction}
+               onUpdate={handleUpdate}
+               onCommand={handleSendCommand}
++              onRename={
++                can("set_server_setting", server.name)
++                  ? (serverName, value) => setRename({ serverName, value })
++                  : undefined
++              }
+             />
+           ))}
+         </div>
+       )}
++      {rename && (
++        <Modal
++          title="Rename Server"
++          onClose={() => setRename(null)}
++          closeDisabled={renaming}
++        >
++          <form onSubmit={saveDisplayName}>
++            <p>
++              Original instance ID: <strong>{rename.serverName}</strong>
++            </p>
++            <p>
++              Only the display name changes. Worlds, backups, settings,
++              permissions, and the instance ID stay the same.
++            </p>
++            <div className="form-group">
++              <label className="form-label" htmlFor="server-display-name">
++                Display name
++              </label>
++              <input
++                id="server-display-name"
++                className="form-input"
++                maxLength={80}
++                placeholder={rename.serverName}
++                value={rename.value}
++                onChange={(event) =>
++                  setRename({ ...rename, value: event.target.value })
++                }
++                disabled={renaming}
++                data-autofocus
++              />
++              <p>Leave blank to restore the original name.</p>
++            </div>
++            <div className="form-actions">
++              <button
++                type="button"
++                className="action-button secondary"
++                onClick={() => setRename(null)}
++                disabled={renaming}
++              >
++                Cancel
++              </button>
++              <button
++                type="submit"
++                className="action-button primary-button"
++                disabled={renaming}
++              >
++                {renaming ? "Saving..." : "Save name"}
++              </button>
++            </div>
++          </form>
++        </Modal>
++      )}
+     </div>
+   );
+ };
+diff --git a/frontend/src/pages/ServerConfig.jsx b/frontend/src/pages/ServerConfig.jsx
+index 0f3166b..cfd66de 100644
+--- a/frontend/src/pages/ServerConfig.jsx
++++ b/frontend/src/pages/ServerConfig.jsx
+@@ -21,7 +21,7 @@ import { useToast } from "../contexts/ToastContext";
+ const EMPTY_SETTINGS = {};
+ const ServerConfig = () => {
+   const { confirmAction } = useDialog();
+-  const { selectedServer } = useServer();
++  const { selectedServer, selectedServerDisplayName } = useServer();
+   const resourceQuery = useResourceQuery("serverSettings", selectedServer);
+   const draft = useEditableDraft(
+     `server-settings:${selectedServer ?? ""}`,
+@@ -190,7 +190,7 @@ const ServerConfig = () => {
+       <QueryStatus query={resourceQuery} />
+       <DraftConflictNotice draft={draft} />
+       <div className="header">
+-        <h1>Server Settings: {selectedServer}</h1>
++        <h1>Server Settings: {selectedServerDisplayName || selectedServer}</h1>
+         <div
+           style={{
+             display: "flex",
+diff --git a/frontend/src/pages/ServerProperties.jsx b/frontend/src/pages/ServerProperties.jsx
+index 42a34f7..e0e6892 100644
+--- a/frontend/src/pages/ServerProperties.jsx
++++ b/frontend/src/pages/ServerProperties.jsx
+@@ -174,7 +174,7 @@ function availableProperties(properties, rawContent) {
+   ].sort((a, b) => a.key.localeCompare(b.key));
+ }
+ const ServerProperties = () => {
+-  const { selectedServer } = useServer();
++  const { selectedServer, selectedServerDisplayName } = useServer();
+   const resourceQuery = useResourceQuery("properties", selectedServer);
+   const draftData = useMemo(
+     () =>
+@@ -600,7 +600,9 @@ const ServerProperties = () => {
+           marginBottom: "calc(20px * var(--bsm-spacing-scale))",
+         }}
+       >
+-        <h1>Server Properties: {selectedServer}</h1>
++        <h1>
++          Server Properties: {selectedServerDisplayName || selectedServer}
++        </h1>
+         <div
+           style={{
+             display: "flex",
+diff --git a/frontend/src/utils/serverSort.js b/frontend/src/utils/serverSort.js
+index c8fd0c1..5c4ac1b 100644
+--- a/frontend/src/utils/serverSort.js
++++ b/frontend/src/utils/serverSort.js
+@@ -12,8 +12,14 @@ export function sortServers(servers, key = "name", direction = "asc") {
+   const field = Object.hasOwn(SERVER_SORTS, key) ? key : "name";
+   const sign = direction === "desc" ? -1 : 1;
+   return [...servers].sort((a, b) => {
+-    const av = field === "players" ? a.player_count : a[field];
+-    const bv = field === "players" ? b.player_count : b[field];
++    const valueFor = (server) =>
++      field === "name"
++        ? server.display_name || server.name
++        : field === "players"
++          ? server.player_count
++          : server[field];
++    const av = valueFor(a);
++    const bv = valueFor(b);
+     const known = (value) =>
+       field === "players"
+         ? Number.isFinite(value) && value >= 0
+diff --git a/frontend/tests/unit/components/Sidebar.test.jsx b/frontend/tests/unit/components/Sidebar.test.jsx
+index 12c2d6b..5089581 100644
+--- a/frontend/tests/unit/components/Sidebar.test.jsx
++++ b/frontend/tests/unit/components/Sidebar.test.jsx
+@@ -71,6 +71,39 @@ describe("Sidebar", () => {
+     });
+   });
+ 
++  it("shows a display name in the workspace dropdown but selects the original ID", async () => {
++    api.request.mockImplementation((url) => {
++      if (url === "/api/account")
++        return Promise.resolve(accessUser("admin", { username: "testuser" }));
++      if (url === "/api/servers")
++        return Promise.resolve({
++          status: "success",
++          servers: [
++            {
++              name: "TestServer",
++              display_name: "Example DEV",
++              status: "stopped",
++            },
++            {
++              name: "SecondServer",
++              display_name: "Example Creative",
++              status: "stopped",
++            },
++          ],
++        });
++      return Promise.resolve({});
++    });
++    render(<Sidebar />);
++    const option = await screen.findByRole("option", { name: "Example DEV" });
++    expect(option).toHaveValue("TestServer");
++    const picker = screen.getByRole("combobox");
++    fireEvent.change(picker, { target: { value: "SecondServer" } });
++    await waitFor(() => expect(picker).toHaveValue("SecondServer"));
++    expect(
++      screen.getByRole("option", { name: "Example Creative" }),
++    ).toBeInTheDocument();
++  });
++
+   it("renders navigation items", async () => {
+     await act(async () => {
+       render(<Sidebar />);
+diff --git a/frontend/tests/unit/pages/Overview.test.jsx b/frontend/tests/unit/pages/Overview.test.jsx
+index 079e60c..1da5f8d 100644
+--- a/frontend/tests/unit/pages/Overview.test.jsx
++++ b/frontend/tests/unit/pages/Overview.test.jsx
+@@ -91,6 +91,87 @@ describe("Overview", () => {
+     );
+   });
+ 
++  it("renames only the display name and keeps the original instance ID", async () => {
++    let displayName = "Example Creative";
++    api.request.mockImplementation((url, options) => {
++      if (url === "/api/servers") {
++        return Promise.resolve({
++          status: "success",
++          servers: [
++            {
++              name: "Server1",
++              display_name: displayName,
++              status: "stopped",
++              version: "1.0",
++              player_count: 0,
++            },
++          ],
++        });
++      }
++      if (url === "/api/server/Server1/settings/set") {
++        displayName = options.body.value;
++        return Promise.resolve({
++          status: "success",
++          server_name: "Server1",
++          message: "Saved",
++        });
++      }
++      if (url === "/api/account")
++        return Promise.resolve(accessUser("admin", { username: "admin" }));
++      return Promise.resolve({});
++    });
++    render(
++      <>
++        <Overview />
++        <Selection />
++      </>,
++    );
++    fireEvent.click(
++      await screen.findByRole("button", {
++        name: "More options for Example Creative",
++      }),
++    );
++    fireEvent.click(screen.getByRole("button", { name: "Rename Server" }));
++    expect(screen.getByLabelText("Display name")).toHaveValue(
++      "Example Creative",
++    );
++    fireEvent.change(screen.getByLabelText("Display name"), {
++      target: { value: "Example DEV" },
++    });
++    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
++    await waitFor(() =>
++      expect(api.request).toHaveBeenCalledWith(
++        "/api/server/Server1/settings/set",
++        expect.objectContaining({
++          method: "POST",
++          body: { key: "custom.bsm_display_name", value: "Example DEV" },
++        }),
++      ),
++    );
++    expect(
++      await screen.findByRole("heading", { name: "Example DEV" }),
++    ).toBeInTheDocument();
++    fireEvent.click(
++      screen.getByRole("button", { name: "More options for Example DEV" }),
++    );
++    fireEvent.click(screen.getByRole("button", { name: "Rename Server" }));
++    fireEvent.change(screen.getByLabelText("Display name"), {
++      target: { value: "" },
++    });
++    fireEvent.click(screen.getByRole("button", { name: "Save name" }));
++    expect(
++      await screen.findByRole("heading", { name: "Server1" }),
++    ).toBeInTheDocument();
++    fireEvent.click(
++      screen.getByRole("button", { name: "Open Server1 monitor" }),
++    );
++    await waitFor(() =>
++      expect(screen.getByLabelText("Selected server")).toHaveTextContent(
++        "Server1",
++      ),
++    );
++  });
++
+   it("renders server list", async () => {
+     render(<Overview />);
+     await waitFor(() =>
+diff --git a/packages/api-client/src/generated/contract.d.ts b/packages/api-client/src/generated/contract.d.ts
+index 23d579d..f7b300b 100644
+--- a/packages/api-client/src/generated/contract.d.ts
++++ b/packages/api-client/src/generated/contract.d.ts
+@@ -7203,6 +7203,8 @@ export interface components {
+       status: string;
+       /** Version */
+       version: string;
++      /** Display Name */
++      display_name?: string | null;
+     };
+     /** SetGlobalSettingResponse */
+     SetGlobalSettingResponse: {
+diff --git a/packages/api-client/src/generated/metadata.json b/packages/api-client/src/generated/metadata.json
+index 4c442bc..4c1ca5c 100644
+--- a/packages/api-client/src/generated/metadata.json
++++ b/packages/api-client/src/generated/metadata.json
+@@ -27,7 +27,7 @@
+       "bsm_settings"
+     ]
+   },
+-  "schemaHash": "f2309212b81cbb750508db1f48d814740e4bc20413295eccc42ecb4bc806e479",
++  "schemaHash": "3694f80899ab4cf88b799fd418869f261d9e5489b3c56ed647d4e54c5e7da11b",
+   "openapiVersion": "3.1.0",
+   "title": "Bedrock Server Manager",
+   "source": "DMedina559/bedrock-server-manager: bedrock_server_manager.web.contract",
+diff --git a/packages/api-client/src/generated/openapi.json b/packages/api-client/src/generated/openapi.json
+index e535ec6..6ef02fb 100644
+--- a/packages/api-client/src/generated/openapi.json
++++ b/packages/api-client/src/generated/openapi.json
+@@ -9223,6 +9223,17 @@
+           "version": {
+             "title": "Version",
+             "type": "string"
++          },
++          "display_name": {
++            "anyOf": [
++              {
++                "type": "string"
++              },
++              {
++                "type": "null"
++              }
++            ],
++            "title": "Display Name"
+           }
+         },
+         "required": ["name", "status", "version"],

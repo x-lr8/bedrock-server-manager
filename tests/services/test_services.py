@@ -129,3 +129,42 @@ async def test_partial_updates_preserve_existing_fields(state, storage):
     assert state.users.get("owner").role == "admin"
     assert state.users.get("owner").theme == "dark"
     assert state.users.get("owner").is_active is False
+
+
+async def test_display_name_preserves_identity_and_other_settings(app_context):
+    from bedrock_server_manager.error import ConfigParseError
+    from bedrock_server_manager.state.display_name import display_name_or_none
+    import pytest
+
+    service = app_context.server_service
+    original = await service.register_or_update_server(
+        "example",
+        status="RUNNING",
+        installed_version="1.2",
+        autostart=True,
+        custom={"plugin_setting": {"enabled": True}},
+    )
+    key = "custom.bsm_display_name"
+    await service.update_setting("example", key, "  Example Creative  ")
+    renamed = service.get_server_state("example")
+    assert renamed.model_dump(exclude={"custom"}) == original.model_dump(
+        exclude={"custom"}
+    )
+    assert renamed.custom == {
+        "plugin_setting": {"enabled": True},
+        "bsm_display_name": "Example Creative",
+    }
+    for invalid in (123, {"bad": True}, "a" * 81, "a\nb", "a\u202eb"):
+        with pytest.raises(ConfigParseError):
+            await service.update_setting("example", key, invalid)
+        assert service.get_server_state("example") == renamed
+    with pytest.raises(ConfigParseError):
+        await service.update_setting("example", key + ".nested", "bad")
+    assert display_name_or_none({"bad": True}) is None
+    await service.update_setting("example", key, None)
+    reset = service.get_server_state("example")
+    assert reset.model_dump(exclude={"custom"}) == original.model_dump(
+        exclude={"custom"}
+    )
+    assert reset.custom["plugin_setting"] == {"enabled": True}
+    assert display_name_or_none(reset.custom["bsm_display_name"]) is None
