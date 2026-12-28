@@ -84,25 +84,105 @@ existing Backups page, including archive import/export, is unchanged.
   contents cannot be moved. Use Content or Backups for world migration/recovery.
 - Take a recovery point using the existing backup system before important edits.
 
-To build the fork image locally from this repository:
+## Fork deployment and release workflow
+
+Use isolated production and development deployments when testing changes.
+This guidance is generic; deployment names, hostnames, IP addresses, internal
+storage paths, game worlds and network assignments belong in private operator
+documentation, never in the public repository.
+
+| Setting | Production | Development |
+| --- | --- | --- |
+| Git branch | `main` | `dev` |
+| Container image | Tested release tag `vX.Y.Z-custom.N` or `sha-<full-commit>` | `dev` or `dev-sha-<full-commit>` |
+| Persistent storage | Production-only volume | Separate test-only volume |
+| Networking | Production port mappings | Non-overlapping test port mappings |
+
+The GHCR image repository is `ghcr.io/x-lr8/bedrock-server-manager`.
+Pin production to a tested image and use an independently backed-up volume.
+A rolling registry tag does not automatically update an existing container.
+
+### Safe isolation and testing
+
+- Use separate persistent storage for each deployment. Never mount the same
+  writable data into two running BSM containers.
+- Stop game servers cleanly and take a consistent backup or filesystem snapshot
+  before cloning to an isolated test dataset. Preserve the original backup.
+- Prefer synthetic test worlds and accounts. If using a production clone,
+  restrict access and review credentials, allowlists, network settings,
+  scheduled tasks and autostart before launching it.
+- Assign non-overlapping host ports; confirm the actual mounts and port
+  mappings before starting both environments. Keep administrative interfaces
+  on trusted networks or behind a VPN.
+- Keep actual deployment settings, credentials, world files, logs, player
+  records, and personal connection details out of Git.
+
+### Build and publish images
+
+| Workflow | Trigger | Published tags |
+| --- | --- | --- |
+| [Build and Publish Fork Image](.github/workflows/fork-image.yml) | Push to `main`, custom Git tag or published release, or manual run on `main` | `latest`, `sha-<full-commit>`, `vX.Y.Z-custom.N` |
+| [Build and Publish Dev Image](.github/workflows/fork-image-dev.yml) | Push to `dev`, or manual run on `dev` | `dev`, `dev-sha-<full-commit>` |
+
+Both workflows use separate concurrency groups and explicit repository/branch
+guards. They run the targeted backend regression tests, build the Docker image
+with the patched frontend, smoke-test the installed application and the
+Show All Fields, Add Friend, and File Manager UI assets, and publish to GHCR
+only after those checks pass. The dev workflow never writes `latest`,
+production's `sha-*` tags, or custom release tags. The production release
+job promotes an existing tested SHA manifest to the matching Git release tag,
+checks its digest and revision, and refuses to overwrite a release tag pointing
+to a different image. It also reconciles older custom tags after successful
+main builds. To backfill an existing release without building, run the
+production workflow on `main` with the `release_tag` input set to its Git tag. Review all applicable CI checks as well; the
+targeted image workflow does not replace the upstream full test and lint
+workflows.
+
+Enable GitHub Actions for the fork if prompted. GHCR packages may initially
+be private; authenticate the registry client if required. When upgrading
+upstream, update `BSM_BASE_VERSION` in both workflows and rebase/test the
+frontend patches against the new pinned frontend version.
+
+To build locally without publishing:
 
 ```sh
-docker build -t bsm-show-all-fields:local --build-arg APP_VERSION=4.1.1+showall.1 .
+docker build -t bsm-custom:local --build-arg APP_VERSION=4.1.1+local . 
 ```
 
-The fork's **Build and Publish Fork Image** workflow builds and smoke-tests the
-Docker image on every push to `main` (or on manual dispatch), then publishes
-`ghcr.io/x-lr8/bedrock-server-manager:latest` and a commit-specific
-`sha-<commit>` tag. Enable GitHub Actions for the fork if prompted.
-The GHCR package may initially be private; either authenticate your
-container registry client or make the package public in its package settings.
-Bump `BSM_BASE_VERSION` in the workflow when merging a newer upstream release.
+### Development and release procedure
 
-When deploying the custom image, retain the original BSM data volume, UID/GID,
-environment settings and port mappings. Back up the application data first.
-The enhancement does not require changing server ports or world data. The
-frontend patch is intentionally pinned to 1.4.0 and should be rebased when the
-frontend dependency is upgraded.
+1. Start from an up-to-date `dev` branch. Develop a change on `dev` (or a
+   feature branch merged into `dev`), commit it with tests and documentation,
+   and push to GitHub.
+2. Wait for **Build and Publish Dev Image** to succeed. Record the commit SHA;
+   use the immutable-intended `dev-sha-<commit>` tag for a repeatable test.
+3. Redeploy only the development app, using its existing dev
+   dataset. Confirm the sidebar shows `<base-version>+dev.<short-commit>`.
+4. Test the new feature and perform regression checks: login and permissions,
+   server start/stop, concurrent worlds and ports, properties editor, friend
+   add/delete, file operations and password confirmation, backup/restore,
+   and joining a test survival world with inventory and XP intact.
+   Test potentially destructive actions against dev data only.
+5. When tests pass and the change is approved, merge `dev` into `main`.
+   Wait for the production image workflow to succeed; confirm the
+   `sha-<full-commit>` image is published before changing production.
+6. Create a GitHub release/tag (e.g. `v4.1.1-custom.2`) pointing to that
+   exact tested production commit. Record the corresponding Docker SHA tag.
+   Wait for the release-tag publishing job to complete and verify the
+   version tag points to the same SHA manifest. `latest` remains a moving tag.
+7. Schedule a production maintenance window. Create BSM backups and a ZFS
+   snapshot, gracefully stop servers, change the production app to the new
+   verified version-tagged or SHA-pinned image, and redeploy. Verify the image version, mounts, ports,
+   worlds, player progress and functionality.
+8. If an upgrade fails, retain the affected data, reselect the previous
+   known-good SHA image, and review any data migration before restoring
+   backups. Do not blindly roll back a live ZFS dataset and lose newer
+   player progress.
+9. Fast-forward or merge `main` back into `dev` as needed, then begin the
+   next development cycle. Never overwrite unmerged work.
+
+Documentation-only commits may use `[skip ci]` to avoid unnecessary image
+publication; do not use it for code changes that require testing.
 
 # Project Images
 

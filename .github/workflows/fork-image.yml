@@ -3,14 +3,23 @@ name: Build and Publish Fork Image
 on:
   push:
     branches: [main]
+    tags: ['v*-custom.*']
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing custom Git tag to promote (blank builds main)'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: fork-image-main
-  cancel-in-progress: true
+  group: fork-image-${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/x-lr8/bedrock-server-manager
@@ -18,7 +27,7 @@ env:
 
 jobs:
   test:
-    if: github.repository == 'x-lr8/bedrock-server-manager' && github.ref == 'refs/heads/main'
+    if: github.repository == 'x-lr8/bedrock-server-manager' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.release_tag == '')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -36,7 +45,7 @@ jobs:
 
   publish:
     needs: test
-    if: github.repository == 'x-lr8/bedrock-server-manager' && github.ref == 'refs/heads/main'
+    if: github.repository == 'x-lr8/bedrock-server-manager' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.release_tag == '')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
@@ -83,3 +92,107 @@ jobs:
           docker push "${IMAGE}:sha-${GITHUB_SHA}"
           docker tag "${IMAGE}:sha-${GITHUB_SHA}" "${IMAGE}:latest"
           docker push "${IMAGE}:latest"
+
+  release-tags:
+    needs: publish
+    if: >-
+      ${{ always() && !cancelled() &&
+        github.repository == 'x-lr8/bedrock-server-manager' &&
+        ((github.ref == 'refs/heads/main' &&
+          (needs.publish.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != ''))) ||
+         (startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-custom.'))) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout fork with tags
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Sign in to GitHub Container Registry
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Promote published SHA images to release tags
+        shell: bash
+        env:
+          REQUESTED_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$REQUESTED_TAG" ]]; then
+            tags=("$REQUESTED_TAG")
+          elif [[ "$REF_TYPE" == tag ]]; then
+            tags=("$REF_NAME")
+          else
+            tag_list=$(git tag --list 'v*-custom.*' --merged refs/remotes/origin/main)
+            if [[ -z "$tag_list" ]]; then
+              echo "No custom release tags to promote."
+              exit 0
+            fi
+            mapfile -t tags <<< "$tag_list"
+          fi
+
+          digest() {
+            docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'
+          }
+
+          for tag in "${tags[@]}"; do
+            if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-custom\.[0-9]+$ ]]; then
+              echo "::error::Invalid custom release tag: $tag"
+              exit 1
+            fi
+            base_version="${BASH_REMATCH[1]}"
+            commit=$(git rev-parse --verify "refs/tags/${tag}^{commit}")
+            git merge-base --is-ancestor "$commit" refs/remotes/origin/main || {
+              echo "::error::Release tag must point to a commit in main history."
+              exit 1
+            }
+            source="$IMAGE:sha-$commit"
+            target="$IMAGE:$tag"
+            source_digest=$(digest "$source")
+            [[ "$source_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+
+            if existing=$(digest "$target" 2>&1); then
+              if [[ "$existing" != "$source_digest" ]]; then
+                echo "::error::$target already points to another manifest."
+                exit 1
+              fi
+              echo "$target already matches $source_digest"
+              continue
+            elif ! grep -Eqi 'manifest unknown|not found|name unknown' <<< "$existing"; then
+              echo "::error::Could not safely determine whether the release tag exists."
+              echo "$existing"
+              exit 1
+            fi
+
+            docker pull "$IMAGE@$source_digest"
+            revision=$(docker image inspect "$IMAGE@$source_digest" \
+              --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+            [[ "$revision" == "$commit" ]] || {
+              echo "::error::Source image revision does not match the Git tag."
+              exit 1
+            }
+            version=$(docker run --rm --entrypoint python "$IMAGE@$source_digest" \
+              -c 'from importlib.metadata import version; print(version("bedrock_server_manager"))')
+            [[ "$version" == "$base_version+fork.${commit:0:12}" ]] || {
+              echo "::error::Source application version does not match the release tag."
+              exit 1
+            }
+
+            docker buildx imagetools create --prefer-index=false \
+              --tag "$target" "$IMAGE@$source_digest"
+            [[ "$(digest "$target")" == "$source_digest" ]] || {
+              echo "::error::Published release manifest does not match its SHA image."
+              exit 1
+            }
+            echo "Published $target -> $source_digest (commit $commit)"
+          done
