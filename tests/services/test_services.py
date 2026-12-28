@@ -132,9 +132,10 @@ async def test_partial_updates_preserve_existing_fields(state, storage):
 
 
 async def test_display_name_preserves_identity_and_other_settings(app_context):
+    import pytest
+
     from bedrock_server_manager.error import ConfigParseError
     from bedrock_server_manager.state.display_name import display_name_or_none
-    import pytest
 
     service = app_context.server_service
     original = await service.register_or_update_server(
