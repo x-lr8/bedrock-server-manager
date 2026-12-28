@@ -8,13 +8,16 @@ RUN git clone --depth 1 --branch 1.4.0 https://github.com/DMedina559/bsm-fronten
     test "$(git rev-parse HEAD)" = "c1c2c0b1f1d3d3760942990328a3d0ef73e0d5b0"
 COPY patches/bsm-frontend-1.4.0-show-all-fields.patch /tmp/show-all-fields.patch
 COPY patches/bsm-frontend-1.4.0-friends.patch /tmp/friends.patch
+COPY patches/bsm-frontend-1.4.0-files.patch /tmp/files.patch
 RUN git apply --check /tmp/show-all-fields.patch && \
     git apply /tmp/show-all-fields.patch && \
     git apply --check /tmp/friends.patch && \
     git apply /tmp/friends.patch && \
+    git apply --check /tmp/files.patch && \
+    git apply /tmp/files.patch && \
     npm ci --no-audit --no-fund && \
     npm run api:check && \
-    npm run test --workspace=bsm-frontend -- tests/unit/pages/ServerProperties.test.jsx tests/unit/pages/GlobalPlayers.test.jsx tests/unit/pages/AccessControl.test.jsx && \
+    npm run test --workspace=bsm-frontend -- tests/unit/pages/ServerProperties.test.jsx tests/unit/pages/GlobalPlayers.test.jsx tests/unit/pages/AccessControl.test.jsx tests/unit/pages/FileManager.test.jsx && \
     npm run build:editable
 
 # Stage 2: Python Build

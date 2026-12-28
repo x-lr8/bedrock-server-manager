@@ -65,6 +65,25 @@ the resulting frontend wheel alongside the backend. The normal Python package
 install still uses the upstream frontend; use the fork's Docker image for this
 enhancement.
 
+### Server File Manager
+
+Open **File Manager** in the selected-server sidebar. Administrators can browse,
+filter, upload (including drag and drop), download, create, rename/move and delete
+server files, and open UTF-8 text files in an editor with a syntax-highlighted
+preview for JSON and properties. Changes require the selected game server to be
+stopped; the backend checks the live process under its operation lock. The
+existing Backups page, including archive import/export, is unchanged.
+
+- Linux/POSIX containers; unrestricted administrator sessions only. Mutations
+  require recent interactive verification under the existing security policy.
+- Transfers are limited to 512 MiB per file; text editing to 1 MiB. No automatic
+  overwrite on uploads; text saves are atomic and check the opened revision.
+- Private keys, executable files, links, hidden paths and LevelDB directories
+  are protected. Managed top-level server files/folders cannot be moved or
+  deleted here. Folder deletion is non-recursive; folders with protected
+  contents cannot be moved. Use Content or Backups for world migration/recovery.
+- Take a recovery point using the existing backup system before important edits.
+
 To build the fork image locally from this repository:
 
 ```sh

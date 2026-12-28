@@ -13,6 +13,7 @@ from .bans import router as bans_router
 from .content import router as content_router
 from .diagnostics import router as diagnostics_router
 from .events import router as events_router
+from .files import router as files_router
 from .install import router as install_router
 from .logs import router as logs_router
 from .main import router as main_router
@@ -51,6 +52,7 @@ all_routers = [
     allowlist_router,
     permissions_router,
     properties_router,
+    files_router,
     install_router,
     backup_restore_router,
     content_router,
@@ -90,6 +92,7 @@ __all__ = [
     "players_router",
     "plugin_router",
     "properties_router",
+    "files_router",
     "register_router",
     "runtime_router",
     "scheduler_router",

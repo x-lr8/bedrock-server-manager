@@ -1,0 +1,3799 @@
+diff --git a/frontend/src/App.jsx b/frontend/src/App.jsx
+index 4e2ae44..52af726 100644
+--- a/frontend/src/App.jsx
++++ b/frontend/src/App.jsx
+@@ -31,6 +31,7 @@ const Monitor = lazy(() => import("./pages/Monitor"));
+ const Overview = lazy(() => import("./pages/Overview"));
+ const Scheduler = lazy(() => import("./pages/Scheduler"));
+ const Backups = lazy(() => import("./pages/Backups"));
++const FileManager = lazy(() => import("./pages/FileManager"));
+ const ServerProperties = lazy(() => import("./pages/ServerProperties"));
+ const BSMSettings = lazy(() => import("./pages/BSMSettings"));
+ const Content = lazy(() => import("./pages/Content"));
+@@ -130,6 +131,7 @@ const AppRoutes = () => {
+         <Route path="backups" element={<Backups />} />
+         <Route path="scheduler" element={<Scheduler />} />
+         <Route path="server-properties" element={<ServerProperties />} />
++        <Route path="files" element={<FileManager />} />
+         <Route path="server-config" element={<ServerConfig />} />
+         <Route path="access-control" element={<AccessControl />} />
+         <Route path="online-players" element={<OnlinePlayers />} />
+diff --git a/frontend/src/components/Sidebar.jsx b/frontend/src/components/Sidebar.jsx
+index 4738448..db8f40f 100644
+--- a/frontend/src/components/Sidebar.jsx
++++ b/frontend/src/components/Sidebar.jsx
+@@ -10,6 +10,7 @@ import { useServer } from "../contexts/ServerContext";
+ import { useToast } from "../contexts/ToastContext";
+ import { resolveAppAssetUrl } from "../utils/basePath";
+ import {
++  FolderOpen,
+   LayoutDashboard,
+   Activity,
+   Monitor,
+@@ -130,6 +131,12 @@ const Sidebar = ({ mobileOpen, setMobileOpen }) => {
+           icon: Shield,
+           server: true,
+         },
++        {
++          path: "/files",
++          label: "File Manager",
++          icon: FolderOpen,
++          server: true,
++        },
+         {
+           path: "/backups",
+           label: "Backups",
+@@ -220,6 +227,7 @@ const Sidebar = ({ mobileOpen, setMobileOpen }) => {
+     "/server-config": "get_server_settings",
+     "/server-properties": "get_properties",
+     "/access-control": ["get_allowlist", "get_permissions", "get_server_bans"],
++    "/files": "list_server_files",
+     "/backups": "list_server_snapshots",
+     "/content": "list_available_worlds",
+     "/global-players": "list_players",
+diff --git a/frontend/src/pages/FileManager.jsx b/frontend/src/pages/FileManager.jsx
+new file mode 100644
+index 0000000..505c614
+--- /dev/null
++++ b/frontend/src/pages/FileManager.jsx
+@@ -0,0 +1,615 @@
++import React, { useEffect, useRef, useState } from "react";
++import { useQuery } from "@tanstack/react-query";
++import {
++  ArrowUp,
++  Download,
++  FileText,
++  Folder,
++  FolderPlus,
++  RefreshCw,
++  Upload,
++  Pencil,
++  Trash2,
++  FilePlus,
++  Move,
++  Lock,
++} from "lucide-react";
++import { Light as SyntaxHighlighter } from "react-syntax-highlighter";
++import json from "react-syntax-highlighter/dist/esm/languages/hljs/json";
++import properties from "react-syntax-highlighter/dist/esm/languages/hljs/properties";
++import atomOneDark from "react-syntax-highlighter/dist/esm/styles/hljs/atom-one-dark";
++import { useServer } from "../contexts/ServerContext";
++import { useAuth } from "../contexts/AuthContext";
++import { useAccess } from "../app/useAccess";
++import { useDialog } from "../contexts/DialogContext";
++import { useToast } from "../contexts/ToastContext";
++import { callOperation } from "../api/operations";
++import { triggerBlobDownload } from "../utils/download";
++import Modal from "../components/Modal";
++import "../styles/file-manager.css";
++
++SyntaxHighlighter.registerLanguage("json", json);
++SyntaxHighlighter.registerLanguage("properties", properties);
++const join = (folder, name) => (folder ? folder + "/" + name : name);
++const parent = (path) => path.split("/").slice(0, -1).join("/");
++const sizeLabel = (bytes) =>
++  bytes < 1024
++    ? bytes + " B"
++    : bytes < 1048576
++      ? (bytes / 1024).toFixed(1) + " KiB"
++      : (bytes / 1048576).toFixed(1) + " MiB";
++
++export default function FileManager() {
++  const { selectedServer } = useServer();
++  const { sessionGeneration } = useAuth();
++  return (
++    <ServerFiles
++      key={`${sessionGeneration}:${selectedServer}`}
++      server={selectedServer}
++    />
++  );
++}
++
++function ServerFiles({ server }) {
++  const { can, loading: accessLoading } = useAccess();
++  const { sessionGeneration } = useAuth();
++  const { confirmAction } = useDialog();
++  const { addToast } = useToast();
++  const [folder, setFolder] = useState("");
++  const [filter, setFilter] = useState("");
++  const [busy, setBusy] = useState(false);
++  const [progress, setProgress] = useState("");
++  const [error, setError] = useState("");
++  const [dialog, setDialog] = useState(null);
++  const [name, setName] = useState("");
++  const [editor, setEditor] = useState(null);
++  const [preview, setPreview] = useState(false);
++  const inputRef = useRef(null);
++  const activeRef = useRef(null);
++  const mountedRef = useRef(false);
++  const allowed = Boolean(server) && can("list_server_files", server);
++  const path = { server_name: server };
++  const query = useQuery({
++    queryKey: ["fork-server-files", sessionGeneration, server, folder],
++    queryFn: ({ signal }) =>
++      callOperation("list_server_files", {
++        path,
++        query: { path: folder },
++        signal,
++      }),
++    enabled: allowed,
++    refetchInterval: 10000,
++    gcTime: 0,
++    retry: false,
++  });
++  useEffect(() => {
++    mountedRef.current = true;
++    return () => {
++      mountedRef.current = false;
++      activeRef.current?.abort();
++    };
++  }, []);
++  const running = query.data?.running !== false;
++  const disabled = running || busy || query.isError;
++  const entries = (query.data?.entries ?? []).filter((entry) =>
++    entry.name.toLowerCase().includes(filter.toLowerCase()),
++  );
++  const navigate = (next) => {
++    setFolder(next);
++    setFilter("");
++    setError("");
++  };
++
++  const perform = async (
++    operation,
++    options = {},
++    success = null,
++    reload = true,
++  ) => {
++    if (!mountedRef.current || activeRef.current) return null;
++    const controller = new AbortController();
++    activeRef.current = controller;
++    setBusy(true);
++    setError("");
++    setProgress("");
++    try {
++      const result = await callOperation(operation, {
++        path,
++        timeout: 0,
++        signal: controller.signal,
++        ...options,
++      });
++      if (controller.signal.aborted) return null;
++      if (success) addToast(success, "success");
++      if (reload) await query.refetch();
++      return result;
++    } catch (err) {
++      if (!controller.signal.aborted)
++        setError(err.message || "File operation failed.");
++      return null;
++    } finally {
++      if (activeRef.current === controller) {
++        activeRef.current = null;
++        if (!controller.signal.aborted) {
++          setBusy(false);
++          setProgress("");
++        }
++      }
++    }
++  };
++  const uploadFiles = async (files) => {
++    if (disabled || !files.length) return;
++    for (const file of files) {
++      const result = await perform(
++        "upload_server_file",
++        {
++          body: { path: join(folder, file.name), file },
++          onUploadProgress: (event) =>
++            setProgress(
++              event.total
++                ? `Uploading ${file.name}: ${Math.round((event.loaded / event.total) * 100)}%`
++                : `Uploading ${file.name}`,
++            ),
++        },
++        `Uploaded ${file.name}`,
++      );
++      if (!result) break;
++    }
++    if (inputRef.current) inputRef.current.value = "";
++  };
++  const openEditor = async (entry) => {
++    const filePath = join(folder, entry.name);
++    const result = await perform(
++      "read_server_file",
++      { query: { path: filePath } },
++      null,
++      false,
++    );
++    if (result) {
++      setPreview(false);
++      setEditor({ path: filePath, ...result, original: result.content });
++    }
++  };
++  const closeEditor = async () => {
++    if (
++      editor.content !== editor.original &&
++      !(await confirmAction("Discard unsaved changes?"))
++    )
++      return;
++    setEditor(null);
++  };
++  const saveEditor = async () => {
++    const result = await perform(
++      "save_server_file",
++      {
++        body: {
++          path: editor.path,
++          content: editor.content,
++          revision: editor.revision,
++        },
++      },
++      "File saved.",
++    );
++    if (result) setEditor({ ...editor, ...result, original: result.content });
++  };
++  const download = async (entry) => {
++    const blob = await perform(
++      "download_server_file",
++      {
++        query: { path: join(folder, entry.name) },
++        responseType: "blob",
++        onDownloadProgress: (event) =>
++          setProgress(
++            event.total
++              ? `Downloading: ${Math.round((event.loaded / event.total) * 100)}%`
++              : "Downloading",
++          ),
++      },
++      null,
++      false,
++    );
++    if (blob) triggerBlobDownload(blob, entry.name);
++  };
++  const remove = async (entry) => {
++    if (
++      !(await confirmAction(
++        `Delete "${entry.name}" permanently? Folders must be empty. Use Backups first if you need a recovery point.`,
++      ))
++    )
++      return;
++    await perform(
++      "delete_server_file",
++      { query: { path: join(folder, entry.name) } },
++      "Deleted.",
++    );
++  };
++  const showDialog = (kind, entry = null) => {
++    setName(entry ? join(folder, entry.name) : "");
++    setDialog({ kind, entry });
++  };
++  const submit = async (event) => {
++    event.preventDefault();
++    const result =
++      dialog.kind === "move"
++        ? await perform(
++            "move_server_file",
++            {
++              body: {
++                path: join(folder, dialog.entry.name),
++                destination: name,
++              },
++            },
++            "Moved.",
++          )
++        : await perform(
++            "create_server_file",
++            {
++              body: {
++                path: join(folder, name),
++                directory: dialog.kind === "folder",
++              },
++            },
++            "Created.",
++          );
++    if (result) setDialog(null);
++  };
++  if (!server) return <p>Select a server to manage its files.</p>;
++  if (!allowed)
++    return (
++      <p>
++        {accessLoading
++          ? "Loading access…"
++          : "File Manager requires an administrator account."}
++      </p>
++    );
++  return (
++    <section className="file-manager">
++      <header className="fm-header">
++        <div>
++          <h1>File Manager: {server}</h1>
++          <p>
++            Browse server files. Stop the selected server before making changes
++            or downloading.
++          </p>
++        </div>
++        <button
++          className="action-button"
++          disabled={busy}
++          onClick={() => query.refetch()}
++        >
++          <RefreshCw size={17} /> Refresh
++        </button>
++      </header>
++      <div className="fm-bar">
++        <nav aria-label="Folder breadcrumb" className="fm-breadcrumb">
++          <button
++            className="action-button"
++            disabled={busy}
++            onClick={() => navigate("")}
++          >
++            Server root
++          </button>
++          {folder &&
++            folder.split("/").map((part, index, all) => (
++              <React.Fragment key={all.slice(0, index + 1).join("/")}>
++                <span>/</span>
++                <button
++                  className="action-button"
++                  disabled={busy}
++                  onClick={() => navigate(all.slice(0, index + 1).join("/"))}
++                >
++                  {part}
++                </button>
++              </React.Fragment>
++            ))}
++        </nav>
++        <span className={"fm-status " + (running ? "fm-running" : "")}>
++          {running
++            ? "Read only / running or unavailable"
++            : "Stopped · file changes enabled"}
++        </span>
++      </div>
++      <div className="fm-bar">
++        <div className="fm-actions">
++          <button
++            className="action-button"
++            disabled={!folder || busy}
++            onClick={() => navigate(parent(folder))}
++          >
++            <ArrowUp size={16} /> Up
++          </button>
++          <button
++            className="action-button"
++            disabled={disabled}
++            onClick={() => inputRef.current?.click()}
++          >
++            <Upload size={16} /> Upload
++          </button>
++          <input
++            aria-label="Choose files to upload"
++            ref={inputRef}
++            type="file"
++            multiple
++            hidden
++            onChange={(event) =>
++              uploadFiles(Array.from(event.target.files || []))
++            }
++          />
++          <button
++            className="action-button"
++            disabled={disabled}
++            onClick={() => showDialog("folder")}
++          >
++            <FolderPlus size={16} /> New folder
++          </button>
++          <button
++            className="action-button"
++            disabled={disabled}
++            onClick={() => showDialog("file")}
++          >
++            <FilePlus size={16} /> New file
++          </button>
++        </div>
++        <input
++          className="form-input fm-filter"
++          aria-label="Filter current folder"
++          placeholder="Filter current folder…"
++          value={filter}
++          onChange={(event) => setFilter(event.target.value)}
++        />
++      </div>
++      {error && (
++        <p role="alert" className="fm-error">
++          {error}
++        </p>
++      )}
++      {query.isError && (
++        <p role="alert" className="fm-error">
++          {query.error.message}
++        </p>
++      )}
++      {(busy || progress) && <p role="status">{progress || "Working…"}</p>}
++      <div
++        className="fm-drop"
++        onDragOver={(event) => event.preventDefault()}
++        onDrop={(event) => {
++          event.preventDefault();
++          uploadFiles(Array.from(event.dataTransfer.files));
++        }}
++      >
++        <div className="table-responsive-wrapper">
++          <table className="server-table fm-table">
++            <thead>
++              <tr>
++                <th>Name</th>
++                <th>Size</th>
++                <th>Modified</th>
++                <th>Actions</th>
++              </tr>
++            </thead>
++            <tbody>
++              {entries.map((entry) => (
++                <tr key={entry.name}>
++                  <td>
++                    <button
++                      className="fm-name"
++                      disabled={busy || entry.protected}
++                      onClick={() =>
++                        entry.directory
++                          ? navigate(join(folder, entry.name))
++                          : openEditor(entry)
++                      }
++                    >
++                      {entry.protected ? (
++                        <Lock size={16} />
++                      ) : entry.directory ? (
++                        <Folder size={18} />
++                      ) : (
++                        <FileText size={17} />
++                      )}{" "}
++                      {entry.name}
++                    </button>
++                  </td>
++                  <td>{entry.directory ? "—" : sizeLabel(entry.size)}</td>
++                  <td>{new Date(entry.modified * 1000).toLocaleString()}</td>
++                  <td>
++                    {entry.protected ? (
++                      <small>Protected</small>
++                    ) : (
++                      <div className="fm-actions">
++                        {!entry.directory && (
++                          <>
++                            <button
++                              aria-label={`Edit ${entry.name}`}
++                              title="Open text editor"
++                              className="icon-button"
++                              disabled={busy || entry.size > 1048576}
++                              onClick={() => openEditor(entry)}
++                            >
++                              <Pencil size={17} />
++                            </button>
++                            <button
++                              aria-label={`Download ${entry.name}`}
++                              title="Download"
++                              className="icon-button"
++                              disabled={disabled}
++                              onClick={() => download(entry)}
++                            >
++                              <Download size={17} />
++                            </button>
++                          </>
++                        )}
++                        <button
++                          aria-label={`Move ${entry.name}`}
++                          title="Rename or move"
++                          className="icon-button"
++                          disabled={disabled}
++                          onClick={() => showDialog("move", entry)}
++                        >
++                          <Move size={17} />
++                        </button>
++                        <button
++                          aria-label={`Delete ${entry.name}`}
++                          title="Delete"
++                          className="icon-button"
++                          disabled={disabled}
++                          onClick={() => remove(entry)}
++                        >
++                          <Trash2 size={17} />
++                        </button>
++                      </div>
++                    )}
++                  </td>
++                </tr>
++              ))}
++            </tbody>
++          </table>
++          {query.isPending ? (
++            <p>Loading files…</p>
++          ) : (
++            !entries.length && <p>No matching files.</p>
++          )}
++        </div>
++        <p className="fm-hint">
++          {disabled
++            ? "Stop the server to upload files."
++            : "Drop files here to upload to this folder (512 MiB per file). Existing files will not be overwritten."}
++        </p>
++      </div>
++      <p className="fm-hint">
++        Private keys, executable files, links and world databases are protected.
++        Use the existing Backups page for world recovery.
++      </p>
++      {dialog && (
++        <Modal
++          title={
++            dialog.kind === "move"
++              ? "Rename or move"
++              : dialog.kind === "folder"
++                ? "New folder"
++                : "New file"
++          }
++          onClose={() => setDialog(null)}
++          closeDisabled={busy}
++        >
++          <form onSubmit={submit}>
++            <label>
++              {dialog.kind === "move"
++                ? "Destination path (relative to server root)"
++                : "Name"}
++              <input
++                required
++                className="form-input"
++                value={name}
++                onChange={(event) => setName(event.target.value)}
++                data-autofocus
++              />
++            </label>
++            {error && (
++              <p role="alert" className="fm-error">
++                {error}
++              </p>
++            )}
++            <div className="form-actions">
++              <button
++                type="button"
++                className="action-button"
++                disabled={busy}
++                onClick={() => setDialog(null)}
++              >
++                Cancel
++              </button>
++              <button
++                className="action-button primary-button"
++                disabled={disabled || !name.trim()}
++              >
++                {dialog.kind === "move" ? "Move" : "Create"}
++              </button>
++            </div>
++          </form>
++        </Modal>
++      )}
++      {editor && (
++        <Modal
++          title={editor.path}
++          onClose={closeEditor}
++          closeDisabled={busy}
++          className="fm-editor"
++        >
++          <div className="fm-bar">
++            <div className="fm-actions">
++              <button
++                className="action-button"
++                aria-pressed={!preview}
++                onClick={() => setPreview(false)}
++              >
++                Edit
++              </button>
++              <button
++                className="action-button"
++                aria-pressed={preview}
++                onClick={() => setPreview(true)}
++              >
++                Highlighted preview
++              </button>
++            </div>
++            <span>
++              {editor.content !== editor.original
++                ? "Unsaved changes"
++                : running
++                  ? "Read only"
++                  : "Saved"}
++            </span>
++          </div>
++          {preview ? (
++            <SyntaxHighlighter
++              language={
++                editor.path.endsWith(".json")
++                  ? "json"
++                  : editor.path.endsWith(".properties")
++                    ? "properties"
++                    : "text"
++              }
++              style={atomOneDark}
++              showLineNumbers
++            >
++              {editor.content}
++            </SyntaxHighlighter>
++          ) : (
++            <textarea
++              aria-label="File contents"
++              className="form-input fm-text"
++              spellCheck={false}
++              value={editor.content}
++              readOnly={disabled}
++              onChange={(event) =>
++                setEditor({ ...editor, content: event.target.value })
++              }
++            />
++          )}
++          {error && (
++            <p role="alert" className="fm-error">
++              {error}
++            </p>
++          )}
++          <div className="form-actions">
++            <button
++              className="action-button"
++              disabled={busy}
++              onClick={closeEditor}
++            >
++              Close
++            </button>
++            <button
++              className="action-button primary-button"
++              disabled={disabled || editor.content === editor.original}
++              onClick={saveEditor}
++            >
++              Save file
++            </button>
++          </div>
++        </Modal>
++      )}
++    </section>
++  );
++}
+diff --git a/frontend/src/styles/file-manager.css b/frontend/src/styles/file-manager.css
+new file mode 100644
+index 0000000..cd6c0e7
+--- /dev/null
++++ b/frontend/src/styles/file-manager.css
+@@ -0,0 +1,115 @@
++.file-manager {
++  padding: 1.5rem;
++  background: var(--card-bg, var(--surface-color));
++  border: 1px solid var(--border-color);
++  border-radius: 1rem;
++  min-width: 0;
++}
++.fm-header,
++.fm-bar,
++.fm-actions,
++.fm-breadcrumb {
++  display: flex;
++  align-items: center;
++  gap: 0.65rem;
++  flex-wrap: wrap;
++}
++.fm-header,
++.fm-bar {
++  justify-content: space-between;
++  margin-bottom: 1rem;
++}
++.fm-header h1 {
++  margin: 0 0 0.4rem;
++}
++.fm-header p,
++.fm-hint {
++  color: var(--muted-text-color, var(--text-secondary, inherit));
++  font-size: 0.9rem;
++}
++.fm-breadcrumb {
++  overflow-wrap: anywhere;
++}
++.fm-breadcrumb button {
++  padding: 0.35rem 0.6rem;
++}
++.fm-status {
++  font-size: 0.85rem;
++  color: var(--text-color);
++}
++.fm-running {
++  opacity: 0.75;
++}
++.fm-filter {
++  max-width: 18rem;
++}
++.fm-drop {
++  border: 1px solid var(--border-color);
++  border-radius: 0.7rem;
++  overflow: hidden;
++}
++.fm-drop > p,
++.fm-drop .table-responsive-wrapper > p {
++  margin: 1rem;
++}
++.fm-table td:first-child {
++  min-width: 10rem;
++  overflow-wrap: anywhere;
++}
++.fm-name {
++  display: inline-flex;
++  color: inherit;
++  align-items: center;
++  text-align: left;
++  gap: 0.5rem;
++  border: 0;
++  background: transparent;
++  cursor: pointer;
++}
++.fm-name:disabled {
++  opacity: 0.65;
++  cursor: default;
++}
++.fm-name:hover:not(:disabled) {
++  text-decoration: underline;
++}
++.fm-name svg {
++  flex-shrink: 0;
++}
++.fm-actions .icon-button {
++  min-width: 2.1rem;
++  min-height: 2.1rem;
++}
++.fm-error {
++  color: var(--text-color);
++  border: 1px solid #d56d6d;
++  border-radius: 0.3rem;
++  padding: 0.65rem;
++}
++.fm-editor {
++  width: min(75rem, 95vw);
++  max-width: 95vw;
++}
++.fm-text {
++  width: 100%;
++  min-height: 45vh;
++  resize: vertical;
++  font:
++    0.92rem/1.5 ui-monospace,
++    Consolas,
++    monospace;
++  tab-size: 2;
++  white-space: pre;
++}
++.fm-editor pre {
++  max-height: 55vh;
++  overflow: auto;
++}
++@media (max-width: 700px) {
++  .file-manager {
++    padding: 0.8rem;
++  }
++  .fm-filter {
++    max-width: 100%;
++  }
++}
+diff --git a/frontend/src/utils/navigation.js b/frontend/src/utils/navigation.js
+index 52deaec..8bcaa48 100644
+--- a/frontend/src/utils/navigation.js
++++ b/frontend/src/utils/navigation.js
+@@ -10,6 +10,11 @@ export const PAGE_INFO = {
+     "Monitor",
+     "Monitor server status, resources and logs.",
+   ],
++  "/files": [
++    "Selected Server",
++    "File Manager",
++    "Browse, upload, download and edit server files.",
++  ],
+   "/backups": [
+     "Selected Server",
+     "Backups",
+diff --git a/frontend/tests/unit/pages/FileManager.test.jsx b/frontend/tests/unit/pages/FileManager.test.jsx
+new file mode 100644
+index 0000000..8c6f558
+--- /dev/null
++++ b/frontend/tests/unit/pages/FileManager.test.jsx
+@@ -0,0 +1,162 @@
++import { render, screen, fireEvent, waitFor } from "@testing-library/react";
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { vi, it, expect, beforeEach } from "vitest";
++import FileManager from "../../../src/pages/FileManager";
++
++const mocks = vi.hoisted(() => ({
++  operation: vi.fn(),
++  confirm: vi.fn(),
++  toast: vi.fn(),
++  server: "Survival",
++  allowed: true,
++}));
++vi.mock("../../../src/api/operations", () => ({
++  callOperation: mocks.operation,
++}));
++vi.mock("../../../src/contexts/ServerContext", () => ({
++  useServer: () => ({ selectedServer: mocks.server }),
++}));
++vi.mock("../../../src/contexts/AuthContext", () => ({
++  useAuth: () => ({ sessionGeneration: 1 }),
++}));
++vi.mock("../../../src/app/useAccess", () => ({
++  useAccess: () => ({ can: () => mocks.allowed }),
++}));
++vi.mock("../../../src/contexts/DialogContext", () => ({
++  useDialog: () => ({ confirmAction: mocks.confirm }),
++}));
++vi.mock("../../../src/contexts/ToastContext", () => ({
++  useToast: () => ({ addToast: mocks.toast }),
++}));
++
++const root = {
++  running: false,
++  entries: [
++    {
++      name: "Folder",
++      directory: true,
++      size: 0,
++      modified: 1700000000,
++      protected: false,
++    },
++    {
++      name: "server.properties",
++      directory: false,
++      size: 20,
++      modified: 1700000000,
++      protected: false,
++    },
++    {
++      name: "keys",
++      directory: true,
++      size: 0,
++      modified: 1700000000,
++      protected: true,
++    },
++  ],
++};
++const renderPage = () =>
++  render(
++    <QueryClientProvider
++      client={
++        new QueryClient({ defaultOptions: { queries: { retry: false } } })
++      }
++    >
++      <FileManager />
++    </QueryClientProvider>,
++  );
++beforeEach(() => {
++  vi.clearAllMocks();
++  mocks.allowed = true;
++  mocks.server = "Survival";
++  mocks.confirm.mockResolvedValue(true);
++  mocks.operation.mockImplementation(async (id, options) => {
++    if (id === "list_server_files")
++      return options.query.path ? { running: false, entries: [] } : root;
++    if (id === "read_server_file")
++      return { content: "gamemode=survival", revision: "a".repeat(64) };
++    if (id === "save_server_file")
++      return { content: options.body.content, revision: "b".repeat(64) };
++    return { status: "success" };
++  });
++});
++
++it("navigates folders and prevents opening protected keys", async () => {
++  renderPage();
++  expect(await screen.findByRole("button", { name: "keys" })).toBeDisabled();
++  fireEvent.click(screen.getByRole("button", { name: "Folder" }));
++  await waitFor(() =>
++    expect(mocks.operation).toHaveBeenCalledWith(
++      "list_server_files",
++      expect.objectContaining({
++        path: { server_name: "Survival" },
++        query: { path: "Folder" },
++      }),
++    ),
++  );
++  fireEvent.click(screen.getByRole("button", { name: "Up" }));
++  await screen.findByRole("button", { name: "server.properties" });
++});
++
++it("edits text and sends revision to prevent stale overwrites", async () => {
++  renderPage();
++  fireEvent.click(
++    await screen.findByRole("button", { name: "Edit server.properties" }),
++  );
++  fireEvent.change(await screen.findByLabelText("File contents"), {
++    target: { value: "gamemode=creative" },
++  });
++  fireEvent.click(screen.getByRole("button", { name: "Save file" }));
++  await waitFor(() =>
++    expect(mocks.operation).toHaveBeenCalledWith(
++      "save_server_file",
++      expect.objectContaining({
++        body: {
++          path: "server.properties",
++          content: "gamemode=creative",
++          revision: "a".repeat(64),
++        },
++      }),
++    ),
++  );
++  await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
++});
++
++it("blocks writes for a running server and hides file manager for unauthorized users", async () => {
++  mocks.operation.mockResolvedValue({ ...root, running: true });
++  const view = renderPage();
++  await screen.findByRole("button", { name: "Folder" });
++  expect(screen.getByRole("button", { name: "Upload" })).toBeDisabled();
++  expect(
++    screen.getByRole("button", { name: "Delete server.properties" }),
++  ).toBeDisabled();
++  view.unmount();
++  mocks.allowed = false;
++  renderPage();
++  expect(screen.getByText(/requires an administrator/)).toBeInTheDocument();
++});
++
++it("confirms delete and uploads directly into the current folder", async () => {
++  renderPage();
++  await screen.findByRole("button", { name: "Folder" });
++  mocks.confirm.mockResolvedValueOnce(false);
++  fireEvent.click(
++    screen.getByRole("button", { name: "Delete server.properties" }),
++  );
++  await waitFor(() => expect(mocks.confirm).toHaveBeenCalled());
++  expect(
++    mocks.operation.mock.calls.some(([id]) => id === "delete_server_file"),
++  ).toBe(false);
++  fireEvent.click(screen.getByRole("button", { name: "Folder" }));
++  await screen.findByText("No matching files.");
++  const file = new File(["hello"], "hello.txt", { type: "text/plain" });
++  fireEvent.change(screen.getByLabelText("Choose files to upload"), {
++    target: { files: [file] },
++  });
++  await waitFor(() =>
++    expect(mocks.operation).toHaveBeenCalledWith(
++      "upload_server_file",
++      expect.objectContaining({ body: { path: "Folder/hello.txt", file } }),
++    ),
++  );
++});
+diff --git a/packages/api-client/src/generated/contract.d.ts b/packages/api-client/src/generated/contract.d.ts
+index 66baa3b..23d579d 100644
+--- a/packages/api-client/src/generated/contract.d.ts
++++ b/packages/api-client/src/generated/contract.d.ts
+@@ -2221,6 +2221,110 @@ export interface paths {
+     patch?: never;
+     trace?: never;
+   };
++  "/api/server/{server_name}/files": {
++    parameters: {
++      query?: never;
++      header?: never;
++      path?: never;
++      cookie?: never;
++    };
++    /** List Files */
++    get: operations["list_server_files"];
++    put?: never;
++    post?: never;
++    /** Delete File */
++    delete: operations["delete_server_file"];
++    options?: never;
++    head?: never;
++    patch?: never;
++    trace?: never;
++  };
++  "/api/server/{server_name}/files/create": {
++    parameters: {
++      query?: never;
++      header?: never;
++      path?: never;
++      cookie?: never;
++    };
++    get?: never;
++    put?: never;
++    /** Create File */
++    post: operations["create_server_file"];
++    delete?: never;
++    options?: never;
++    head?: never;
++    patch?: never;
++    trace?: never;
++  };
++  "/api/server/{server_name}/files/download": {
++    parameters: {
++      query?: never;
++      header?: never;
++      path?: never;
++      cookie?: never;
++    };
++    /** Download File */
++    get: operations["download_server_file"];
++    put?: never;
++    post?: never;
++    delete?: never;
++    options?: never;
++    head?: never;
++    patch?: never;
++    trace?: never;
++  };
++  "/api/server/{server_name}/files/move": {
++    parameters: {
++      query?: never;
++      header?: never;
++      path?: never;
++      cookie?: never;
++    };
++    get?: never;
++    put?: never;
++    /** Move File */
++    post: operations["move_server_file"];
++    delete?: never;
++    options?: never;
++    head?: never;
++    patch?: never;
++    trace?: never;
++  };
++  "/api/server/{server_name}/files/text": {
++    parameters: {
++      query?: never;
++      header?: never;
++      path?: never;
++      cookie?: never;
++    };
++    /** Read File */
++    get: operations["read_server_file"];
++    /** Save File */
++    put: operations["save_server_file"];
++    post?: never;
++    delete?: never;
++    options?: never;
++    head?: never;
++    patch?: never;
++    trace?: never;
++  };
++  "/api/server/{server_name}/files/upload": {
++    parameters: {
++      query?: never;
++      header?: never;
++      path?: never;
++      cookie?: never;
++    };
++    get?: never;
++    put?: never;
++    /** Upload File */
++    post: operations["upload_server_file"];
++    delete?: never;
++    options?: never;
++    head?: never;
++    patch?: never;
++    trace?: never;
++  };
+   "/api/server/{server_name}/permissions/get": {
+     parameters: {
+       query?: never;
+@@ -3734,6 +3838,16 @@ export interface components {
+        */
+       file: string;
+     };
++    /** Body_upload_server_file */
++    Body_upload_server_file: {
++      /**
++       * File
++       * Format: binary
++       */
++      file: string;
++      /** Path */
++      path: string;
++    };
+     /**
+      * ChangePasswordPayload
+      * @description Request payload for changing the user's password.
+@@ -4700,6 +4814,43 @@ export interface components {
+       /** Message */
+       message: string;
+     };
++    /** FileCreate */
++    FileCreate: {
++      /**
++       * Directory
++       * @default false
++       */
++      directory?: boolean;
++      /** Path */
++      path: string;
++    };
++    /** FileEntry */
++    FileEntry: {
++      /** Directory */
++      directory: boolean;
++      /** Modified */
++      modified: number;
++      /** Name */
++      name: string;
++      /** Protected */
++      protected: boolean;
++      /** Size */
++      size: number;
++    };
++    /** FileListing */
++    FileListing: {
++      /** Entries */
++      entries: components["schemas"]["FileEntry"][];
++      /** Running */
++      running: boolean;
++    };
++    /** FileMove */
++    FileMove: {
++      /** Destination */
++      destination: string;
++      /** Path */
++      path: string;
++    };
+     /**
+      * FileNamePayload
+      * @description Payload for file-based operations.
+@@ -4710,6 +4861,30 @@ export interface components {
+       /** Filename */
+       filename: string;
+     };
++    /** FileResult */
++    FileResult: {
++      /**
++       * Status
++       * @default success
++       */
++      status?: string;
++    };
++    /** FileSave */
++    FileSave: {
++      /** Content */
++      content: string;
++      /** Path */
++      path: string;
++      /** Revision */
++      revision: string;
++    };
++    /** FileText */
++    FileText: {
++      /** Content */
++      content: string;
++      /** Revision */
++      revision: string;
++    };
+     /** FriendResult */
+     FriendResult: {
+       /** Completed Servers */
+@@ -20965,6 +21140,854 @@ export interface operations {
+       };
+     };
+   };
++  list_server_files: {
++    parameters: {
++      query?: {
++        path?: string;
++      };
++      header?: never;
++      path: {
++        server_name: string;
++      };
++      cookie?: never;
++    };
++    requestBody?: never;
++    responses: {
++      /** @description Successful Response */
++      200: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["FileListing"];
++        };
++      };
++      /** @description Bad Request */
++      400: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unauthorized */
++      401: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Forbidden */
++      403: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Not Found */
++      404: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Conflict */
++      409: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unprocessable Entity */
++      422: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Too Many Requests */
++      429: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Internal Server Error */
++      500: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Service Unavailable */
++      503: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++    };
++  };
++  delete_server_file: {
++    parameters: {
++      query: {
++        path: string;
++      };
++      header?: never;
++      path: {
++        server_name: string;
++      };
++      cookie?: never;
++    };
++    requestBody?: never;
++    responses: {
++      /** @description Successful Response */
++      200: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["FileResult"];
++        };
++      };
++      /** @description Bad Request */
++      400: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unauthorized */
++      401: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Forbidden */
++      403: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Not Found */
++      404: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Conflict */
++      409: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unprocessable Entity */
++      422: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Too Many Requests */
++      429: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Internal Server Error */
++      500: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Service Unavailable */
++      503: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++    };
++  };
++  create_server_file: {
++    parameters: {
++      query?: never;
++      header?: never;
++      path: {
++        server_name: string;
++      };
++      cookie?: never;
++    };
++    requestBody: {
++      content: {
++        "application/json": components["schemas"]["FileCreate"];
++      };
++    };
++    responses: {
++      /** @description Successful Response */
++      200: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["FileResult"];
++        };
++      };
++      /** @description Bad Request */
++      400: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unauthorized */
++      401: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Forbidden */
++      403: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Not Found */
++      404: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Conflict */
++      409: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unprocessable Entity */
++      422: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Too Many Requests */
++      429: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Internal Server Error */
++      500: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Service Unavailable */
++      503: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++    };
++  };
++  download_server_file: {
++    parameters: {
++      query: {
++        path: string;
++      };
++      header?: never;
++      path: {
++        server_name: string;
++      };
++      cookie?: never;
++    };
++    requestBody?: never;
++    responses: {
++      /** @description Successful Response */
++      200: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/octet-stream": string;
++        };
++      };
++      /** @description Bad Request */
++      400: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unauthorized */
++      401: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Forbidden */
++      403: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Not Found */
++      404: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Conflict */
++      409: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unprocessable Entity */
++      422: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Too Many Requests */
++      429: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Internal Server Error */
++      500: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Service Unavailable */
++      503: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++    };
++  };
++  move_server_file: {
++    parameters: {
++      query?: never;
++      header?: never;
++      path: {
++        server_name: string;
++      };
++      cookie?: never;
++    };
++    requestBody: {
++      content: {
++        "application/json": components["schemas"]["FileMove"];
++      };
++    };
++    responses: {
++      /** @description Successful Response */
++      200: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["FileResult"];
++        };
++      };
++      /** @description Bad Request */
++      400: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unauthorized */
++      401: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Forbidden */
++      403: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Not Found */
++      404: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Conflict */
++      409: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unprocessable Entity */
++      422: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Too Many Requests */
++      429: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Internal Server Error */
++      500: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Service Unavailable */
++      503: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++    };
++  };
++  read_server_file: {
++    parameters: {
++      query: {
++        path: string;
++      };
++      header?: never;
++      path: {
++        server_name: string;
++      };
++      cookie?: never;
++    };
++    requestBody?: never;
++    responses: {
++      /** @description Successful Response */
++      200: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["FileText"];
++        };
++      };
++      /** @description Bad Request */
++      400: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unauthorized */
++      401: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Forbidden */
++      403: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Not Found */
++      404: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Conflict */
++      409: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unprocessable Entity */
++      422: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Too Many Requests */
++      429: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Internal Server Error */
++      500: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Service Unavailable */
++      503: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++    };
++  };
++  save_server_file: {
++    parameters: {
++      query?: never;
++      header?: never;
++      path: {
++        server_name: string;
++      };
++      cookie?: never;
++    };
++    requestBody: {
++      content: {
++        "application/json": components["schemas"]["FileSave"];
++      };
++    };
++    responses: {
++      /** @description Successful Response */
++      200: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["FileText"];
++        };
++      };
++      /** @description Bad Request */
++      400: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unauthorized */
++      401: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Forbidden */
++      403: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Not Found */
++      404: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Conflict */
++      409: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unprocessable Entity */
++      422: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Too Many Requests */
++      429: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Internal Server Error */
++      500: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Service Unavailable */
++      503: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++    };
++  };
++  upload_server_file: {
++    parameters: {
++      query?: never;
++      header?: never;
++      path: {
++        server_name: string;
++      };
++      cookie?: never;
++    };
++    requestBody: {
++      content: {
++        "multipart/form-data": components["schemas"]["Body_upload_server_file"];
++      };
++    };
++    responses: {
++      /** @description Successful Response */
++      200: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["FileResult"];
++        };
++      };
++      /** @description Bad Request */
++      400: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unauthorized */
++      401: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Forbidden */
++      403: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Not Found */
++      404: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Conflict */
++      409: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Unprocessable Entity */
++      422: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Too Many Requests */
++      429: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Internal Server Error */
++      500: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++      /** @description Service Unavailable */
++      503: {
++        headers: {
++          [name: string]: unknown;
++        };
++        content: {
++          "application/json": components["schemas"]["ErrorEnvelope"];
++        };
++      };
++    };
++  };
+   get_permissions: {
+     parameters: {
+       query?: never;
+diff --git a/packages/api-client/src/generated/metadata.json b/packages/api-client/src/generated/metadata.json
+index 9c58369..4c442bc 100644
+--- a/packages/api-client/src/generated/metadata.json
++++ b/packages/api-client/src/generated/metadata.json
+@@ -27,7 +27,7 @@
+       "bsm_settings"
+     ]
+   },
+-  "schemaHash": "5680c322181bf0072cf51f726aa4632aea1c7e01f5adf97850d3cb9e2baa3d07",
++  "schemaHash": "f2309212b81cbb750508db1f48d814740e4bc20413295eccc42ecb4bc806e479",
+   "openapiVersion": "3.1.0",
+   "title": "Bedrock Server Manager",
+   "source": "DMedina559/bedrock-server-manager: bedrock_server_manager.web.contract",
+@@ -48,11 +48,13 @@
+     "control_schedule",
+     "create_first_user",
+     "create_integration_token",
++    "create_server_file",
+     "create_server_snapshot",
+     "delete_content_file",
+     "delete_friend",
+     "delete_schedule",
+     "delete_server",
++    "delete_server_file",
+     "delete_server_snapshot",
+     "delete_user",
+     "disable_account_mfa",
+@@ -61,6 +63,7 @@
+     "download_backup_emergency_kit",
+     "download_backup_recovery_report",
+     "download_content_file",
++    "download_server_file",
+     "download_server_snapshot",
+     "dry_run_server_restore",
+     "enable_addon",
+@@ -130,6 +133,7 @@
+     "list_security_activity",
+     "list_server_addons",
+     "list_server_backups",
++    "list_server_files",
+     "list_server_snapshots",
+     "list_servers",
+     "list_tasks",
+@@ -139,12 +143,14 @@
+     "login",
+     "logout",
+     "manage_server_snapshot",
++    "move_server_file",
+     "plan_snapshot_restore",
+     "prepare_backup_copy",
+     "preview_account_server_access",
+     "preview_integration_token",
+     "prune_backups",
+     "prune_downloads",
++    "read_server_file",
+     "reauthenticate",
+     "recover_server_backup",
+     "register_user",
+@@ -175,6 +181,7 @@
+     "rotate_backup_key",
+     "rotate_integration_token",
+     "save_schedule",
++    "save_server_file",
+     "scan_players",
+     "send_command",
+     "set_account_server_access",
+@@ -195,6 +202,7 @@
+     "update_server",
+     "update_user_role",
+     "upload_content_file",
++    "upload_server_file",
+     "validate_registration_token",
+     "validate_server",
+     "verify_account_security",
+diff --git a/packages/api-client/src/generated/openapi.json b/packages/api-client/src/generated/openapi.json
+index b63af0f..e535ec6 100644
+--- a/packages/api-client/src/generated/openapi.json
++++ b/packages/api-client/src/generated/openapi.json
+@@ -1549,6 +1549,24 @@
+         "title": "Body_upload_content_file",
+         "type": "object"
+       },
++      "Body_upload_server_file": {
++        "properties": {
++          "file": {
++            "contentMediaType": "application/octet-stream",
++            "format": "binary",
++            "title": "File",
++            "type": "string"
++          },
++          "path": {
++            "maxLength": 2048,
++            "title": "Path",
++            "type": "string"
++          }
++        },
++        "required": ["file", "path"],
++        "title": "Body_upload_server_file",
++        "type": "object"
++      },
+       "ChangePasswordPayload": {
+         "additionalProperties": false,
+         "description": "Request payload for changing the user's password.\n\n:ivar current_password: The current password for verification.\n\n:ivar new_password: The new password.",
+@@ -3804,6 +3822,92 @@
+         "title": "FailureInfo",
+         "type": "object"
+       },
++      "FileCreate": {
++        "additionalProperties": false,
++        "properties": {
++          "directory": {
++            "default": false,
++            "title": "Directory",
++            "type": "boolean"
++          },
++          "path": {
++            "maxLength": 2048,
++            "minLength": 1,
++            "title": "Path",
++            "type": "string"
++          }
++        },
++        "required": ["path"],
++        "title": "FileCreate",
++        "type": "object"
++      },
++      "FileEntry": {
++        "additionalProperties": false,
++        "properties": {
++          "directory": {
++            "title": "Directory",
++            "type": "boolean"
++          },
++          "modified": {
++            "title": "Modified",
++            "type": "number"
++          },
++          "name": {
++            "title": "Name",
++            "type": "string"
++          },
++          "protected": {
++            "title": "Protected",
++            "type": "boolean"
++          },
++          "size": {
++            "title": "Size",
++            "type": "integer"
++          }
++        },
++        "required": ["name", "directory", "size", "modified", "protected"],
++        "title": "FileEntry",
++        "type": "object"
++      },
++      "FileListing": {
++        "additionalProperties": false,
++        "properties": {
++          "entries": {
++            "items": {
++              "$ref": "#/components/schemas/FileEntry"
++            },
++            "title": "Entries",
++            "type": "array"
++          },
++          "running": {
++            "title": "Running",
++            "type": "boolean"
++          }
++        },
++        "required": ["entries", "running"],
++        "title": "FileListing",
++        "type": "object"
++      },
++      "FileMove": {
++        "additionalProperties": false,
++        "properties": {
++          "destination": {
++            "maxLength": 2048,
++            "minLength": 1,
++            "title": "Destination",
++            "type": "string"
++          },
++          "path": {
++            "maxLength": 2048,
++            "minLength": 1,
++            "title": "Path",
++            "type": "string"
++          }
++        },
++        "required": ["path", "destination"],
++        "title": "FileMove",
++        "type": "object"
++      },
+       "FileNamePayload": {
+         "additionalProperties": false,
+         "description": "Payload for file-based operations.\n\n:ivar filename: The name of the file to operate on.",
+@@ -3819,6 +3923,58 @@
+         "title": "FileNamePayload",
+         "type": "object"
+       },
++      "FileResult": {
++        "additionalProperties": false,
++        "properties": {
++          "status": {
++            "default": "success",
++            "title": "Status",
++            "type": "string"
++          }
++        },
++        "title": "FileResult",
++        "type": "object"
++      },
++      "FileSave": {
++        "additionalProperties": false,
++        "properties": {
++          "content": {
++            "maxLength": 1048576,
++            "title": "Content",
++            "type": "string"
++          },
++          "path": {
++            "maxLength": 2048,
++            "minLength": 1,
++            "title": "Path",
++            "type": "string"
++          },
++          "revision": {
++            "pattern": "^[0-9a-f]{64}$",
++            "title": "Revision",
++            "type": "string"
++          }
++        },
++        "required": ["path", "content", "revision"],
++        "title": "FileSave",
++        "type": "object"
++      },
++      "FileText": {
++        "additionalProperties": false,
++        "properties": {
++          "content": {
++            "title": "Content",
++            "type": "string"
++          },
++          "revision": {
++            "title": "Revision",
++            "type": "string"
++          }
++        },
++        "required": ["content", "revision"],
++        "title": "FileText",
++        "type": "object"
++      },
+       "FriendResult": {
+         "additionalProperties": false,
+         "properties": {
+@@ -10714,6 +10870,7 @@
+               "diagnostics:read": "Inspect runtime, event and activity diagnostics",
+               "downloads:prune": "Prune cached server download archives",
+               "downloads:read": "Read cached custom server download archives",
++              "files:manage": "Manage files inside installed Minecraft servers",
+               "health:read": "Check application health and readiness",
+               "permissions:manage": "Change Minecraft player permission levels, including operator access",
+               "permissions:read": "Read Minecraft player permission levels",
+@@ -29479,6 +29636,1196 @@
+         }
+       }
+     },
++    "/api/server/{server_name}/files": {
++      "delete": {
++        "operationId": "delete_server_file",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "server_name",
++            "required": true,
++            "schema": {
++              "minLength": 1,
++              "title": "The name of the server",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "path",
++            "required": true,
++            "schema": {
++              "maxLength": 2048,
++              "title": "Path",
++              "type": "string"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/FileResult"
++                }
++              }
++            },
++            "description": "Successful Response"
++          },
++          "400": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Bad Request"
++          },
++          "401": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unauthorized"
++          },
++          "403": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Forbidden"
++          },
++          "404": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Not Found"
++          },
++          "409": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Conflict"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unprocessable Entity"
++          },
++          "429": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Too Many Requests"
++          },
++          "500": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Internal Server Error"
++          },
++          "503": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Service Unavailable"
++          }
++        },
++        "security": [
++          {
++            "OAuth2PasswordBearer": ["files:manage"]
++          },
++          {
++            "APIKeyCookie": []
++          }
++        ],
++        "summary": "Delete File",
++        "tags": ["Server Files"],
++        "x-bsm-access": {
++          "additional_checks": ["recent-interactive-verification"],
++          "allowed_roles": ["admin"],
++          "authentication": "required",
++          "classification": "permission",
++          "integration_tokens": "unsupported",
++          "required_permissions": ["files:manage"],
++          "resource_scope": "server",
++          "version": 1
++        }
++      },
++      "get": {
++        "operationId": "list_server_files",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "server_name",
++            "required": true,
++            "schema": {
++              "minLength": 1,
++              "title": "The name of the server",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "path",
++            "required": false,
++            "schema": {
++              "default": "",
++              "maxLength": 2048,
++              "title": "Path",
++              "type": "string"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/FileListing"
++                }
++              }
++            },
++            "description": "Successful Response"
++          },
++          "400": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Bad Request"
++          },
++          "401": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unauthorized"
++          },
++          "403": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Forbidden"
++          },
++          "404": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Not Found"
++          },
++          "409": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Conflict"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unprocessable Entity"
++          },
++          "429": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Too Many Requests"
++          },
++          "500": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Internal Server Error"
++          },
++          "503": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Service Unavailable"
++          }
++        },
++        "security": [
++          {
++            "OAuth2PasswordBearer": ["files:manage"]
++          },
++          {
++            "APIKeyCookie": []
++          }
++        ],
++        "summary": "List Files",
++        "tags": ["Server Files"],
++        "x-bsm-access": {
++          "additional_checks": [],
++          "allowed_roles": ["admin"],
++          "authentication": "required",
++          "classification": "permission",
++          "integration_tokens": "unsupported",
++          "required_permissions": ["files:manage"],
++          "resource_scope": "server",
++          "version": 1
++        }
++      }
++    },
++    "/api/server/{server_name}/files/create": {
++      "post": {
++        "operationId": "create_server_file",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "server_name",
++            "required": true,
++            "schema": {
++              "minLength": 1,
++              "title": "The name of the server",
++              "type": "string"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/FileCreate"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/FileResult"
++                }
++              }
++            },
++            "description": "Successful Response"
++          },
++          "400": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Bad Request"
++          },
++          "401": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unauthorized"
++          },
++          "403": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Forbidden"
++          },
++          "404": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Not Found"
++          },
++          "409": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Conflict"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unprocessable Entity"
++          },
++          "429": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Too Many Requests"
++          },
++          "500": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Internal Server Error"
++          },
++          "503": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Service Unavailable"
++          }
++        },
++        "security": [
++          {
++            "OAuth2PasswordBearer": ["files:manage"]
++          },
++          {
++            "APIKeyCookie": []
++          }
++        ],
++        "summary": "Create File",
++        "tags": ["Server Files"],
++        "x-bsm-access": {
++          "additional_checks": ["recent-interactive-verification"],
++          "allowed_roles": ["admin"],
++          "authentication": "required",
++          "classification": "permission",
++          "integration_tokens": "unsupported",
++          "required_permissions": ["files:manage"],
++          "resource_scope": "server",
++          "version": 1
++        }
++      }
++    },
++    "/api/server/{server_name}/files/download": {
++      "get": {
++        "operationId": "download_server_file",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "server_name",
++            "required": true,
++            "schema": {
++              "minLength": 1,
++              "title": "The name of the server",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "path",
++            "required": true,
++            "schema": {
++              "maxLength": 2048,
++              "title": "Path",
++              "type": "string"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/octet-stream": {
++                "schema": {
++                  "format": "binary",
++                  "type": "string"
++                }
++              }
++            },
++            "description": "Successful Response"
++          },
++          "400": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Bad Request"
++          },
++          "401": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unauthorized"
++          },
++          "403": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Forbidden"
++          },
++          "404": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Not Found"
++          },
++          "409": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Conflict"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unprocessable Entity"
++          },
++          "429": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Too Many Requests"
++          },
++          "500": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Internal Server Error"
++          },
++          "503": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Service Unavailable"
++          }
++        },
++        "security": [
++          {
++            "OAuth2PasswordBearer": ["files:manage"]
++          },
++          {
++            "APIKeyCookie": []
++          }
++        ],
++        "summary": "Download File",
++        "tags": ["Server Files"],
++        "x-bsm-access": {
++          "additional_checks": [],
++          "allowed_roles": ["admin"],
++          "authentication": "required",
++          "classification": "permission",
++          "integration_tokens": "unsupported",
++          "required_permissions": ["files:manage"],
++          "resource_scope": "server",
++          "version": 1
++        }
++      }
++    },
++    "/api/server/{server_name}/files/move": {
++      "post": {
++        "operationId": "move_server_file",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "server_name",
++            "required": true,
++            "schema": {
++              "minLength": 1,
++              "title": "The name of the server",
++              "type": "string"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/FileMove"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/FileResult"
++                }
++              }
++            },
++            "description": "Successful Response"
++          },
++          "400": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Bad Request"
++          },
++          "401": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unauthorized"
++          },
++          "403": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Forbidden"
++          },
++          "404": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Not Found"
++          },
++          "409": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Conflict"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unprocessable Entity"
++          },
++          "429": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Too Many Requests"
++          },
++          "500": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Internal Server Error"
++          },
++          "503": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Service Unavailable"
++          }
++        },
++        "security": [
++          {
++            "OAuth2PasswordBearer": ["files:manage"]
++          },
++          {
++            "APIKeyCookie": []
++          }
++        ],
++        "summary": "Move File",
++        "tags": ["Server Files"],
++        "x-bsm-access": {
++          "additional_checks": ["recent-interactive-verification"],
++          "allowed_roles": ["admin"],
++          "authentication": "required",
++          "classification": "permission",
++          "integration_tokens": "unsupported",
++          "required_permissions": ["files:manage"],
++          "resource_scope": "server",
++          "version": 1
++        }
++      }
++    },
++    "/api/server/{server_name}/files/text": {
++      "get": {
++        "operationId": "read_server_file",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "server_name",
++            "required": true,
++            "schema": {
++              "minLength": 1,
++              "title": "The name of the server",
++              "type": "string"
++            }
++          },
++          {
++            "in": "query",
++            "name": "path",
++            "required": true,
++            "schema": {
++              "maxLength": 2048,
++              "title": "Path",
++              "type": "string"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/FileText"
++                }
++              }
++            },
++            "description": "Successful Response"
++          },
++          "400": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Bad Request"
++          },
++          "401": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unauthorized"
++          },
++          "403": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Forbidden"
++          },
++          "404": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Not Found"
++          },
++          "409": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Conflict"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unprocessable Entity"
++          },
++          "429": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Too Many Requests"
++          },
++          "500": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Internal Server Error"
++          },
++          "503": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Service Unavailable"
++          }
++        },
++        "security": [
++          {
++            "OAuth2PasswordBearer": ["files:manage"]
++          },
++          {
++            "APIKeyCookie": []
++          }
++        ],
++        "summary": "Read File",
++        "tags": ["Server Files"],
++        "x-bsm-access": {
++          "additional_checks": [],
++          "allowed_roles": ["admin"],
++          "authentication": "required",
++          "classification": "permission",
++          "integration_tokens": "unsupported",
++          "required_permissions": ["files:manage"],
++          "resource_scope": "server",
++          "version": 1
++        }
++      },
++      "put": {
++        "operationId": "save_server_file",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "server_name",
++            "required": true,
++            "schema": {
++              "minLength": 1,
++              "title": "The name of the server",
++              "type": "string"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": {
++                "$ref": "#/components/schemas/FileSave"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/FileText"
++                }
++              }
++            },
++            "description": "Successful Response"
++          },
++          "400": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Bad Request"
++          },
++          "401": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unauthorized"
++          },
++          "403": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Forbidden"
++          },
++          "404": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Not Found"
++          },
++          "409": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Conflict"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unprocessable Entity"
++          },
++          "429": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Too Many Requests"
++          },
++          "500": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Internal Server Error"
++          },
++          "503": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Service Unavailable"
++          }
++        },
++        "security": [
++          {
++            "OAuth2PasswordBearer": ["files:manage"]
++          },
++          {
++            "APIKeyCookie": []
++          }
++        ],
++        "summary": "Save File",
++        "tags": ["Server Files"],
++        "x-bsm-access": {
++          "additional_checks": ["recent-interactive-verification"],
++          "allowed_roles": ["admin"],
++          "authentication": "required",
++          "classification": "permission",
++          "integration_tokens": "unsupported",
++          "required_permissions": ["files:manage"],
++          "resource_scope": "server",
++          "version": 1
++        }
++      }
++    },
++    "/api/server/{server_name}/files/upload": {
++      "post": {
++        "operationId": "upload_server_file",
++        "parameters": [
++          {
++            "in": "path",
++            "name": "server_name",
++            "required": true,
++            "schema": {
++              "minLength": 1,
++              "title": "The name of the server",
++              "type": "string"
++            }
++          }
++        ],
++        "requestBody": {
++          "content": {
++            "multipart/form-data": {
++              "schema": {
++                "$ref": "#/components/schemas/Body_upload_server_file"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/FileResult"
++                }
++              }
++            },
++            "description": "Successful Response"
++          },
++          "400": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Bad Request"
++          },
++          "401": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unauthorized"
++          },
++          "403": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Forbidden"
++          },
++          "404": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Not Found"
++          },
++          "409": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Conflict"
++          },
++          "422": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Unprocessable Entity"
++          },
++          "429": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Too Many Requests"
++          },
++          "500": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Internal Server Error"
++          },
++          "503": {
++            "content": {
++              "application/json": {
++                "schema": {
++                  "$ref": "#/components/schemas/ErrorEnvelope"
++                }
++              }
++            },
++            "description": "Service Unavailable"
++          }
++        },
++        "security": [
++          {
++            "OAuth2PasswordBearer": ["files:manage"]
++          },
++          {
++            "APIKeyCookie": []
++          }
++        ],
++        "summary": "Upload File",
++        "tags": ["Server Files"],
++        "x-bsm-access": {
++          "additional_checks": ["recent-interactive-verification"],
++          "allowed_roles": ["admin"],
++          "authentication": "required",
++          "classification": "permission",
++          "integration_tokens": "unsupported",
++          "required_permissions": ["files:manage"],
++          "resource_scope": "server",
++          "version": 1
++        }
++      }
++    },
+     "/api/server/{server_name}/permissions/get": {
+       "get": {
+         "operationId": "get_permissions",
+@@ -35362,6 +36709,10 @@
+       "description": "Bedrock server.properties configuration.",
+       "name": "Server Properties"
+     },
++    {
++      "description": "Administrator file management within installed servers.",
++      "name": "Server Files"
++    },
+     {
+       "description": "Server allowlists, player permissions, and bans.",
+       "name": "Server Access"
+diff --git a/packages/api-client/src/generated/operations.json b/packages/api-client/src/generated/operations.json
+index 7d9b5c4..77ef33a 100644
+--- a/packages/api-client/src/generated/operations.json
++++ b/packages/api-client/src/generated/operations.json
+@@ -4434,6 +4434,282 @@
+     "bodyTypes": [],
+     "responseType": "json"
+   },
++  "delete_server_file": {
++    "security": [
++      {
++        "OAuth2PasswordBearer": ["files:manage"]
++      },
++      {
++        "APIKeyCookie": []
++      }
++    ],
++    "access": {
++      "additional_checks": ["recent-interactive-verification"],
++      "allowed_roles": ["admin"],
++      "authentication": "required",
++      "classification": "permission",
++      "integration_tokens": "unsupported",
++      "required_permissions": ["files:manage"],
++      "resource_scope": "server",
++      "version": 1
++    },
++    "method": "DELETE",
++    "path": "/api/server/{server_name}/files",
++    "parameters": [
++      {
++        "name": "server_name",
++        "in": "path",
++        "required": true
++      },
++      {
++        "name": "path",
++        "in": "query",
++        "required": true
++      }
++    ],
++    "bodyRequired": false,
++    "bodyTypes": [],
++    "responseType": "json"
++  },
++  "list_server_files": {
++    "security": [
++      {
++        "OAuth2PasswordBearer": ["files:manage"]
++      },
++      {
++        "APIKeyCookie": []
++      }
++    ],
++    "access": {
++      "additional_checks": [],
++      "allowed_roles": ["admin"],
++      "authentication": "required",
++      "classification": "permission",
++      "integration_tokens": "unsupported",
++      "required_permissions": ["files:manage"],
++      "resource_scope": "server",
++      "version": 1
++    },
++    "method": "GET",
++    "path": "/api/server/{server_name}/files",
++    "parameters": [
++      {
++        "name": "server_name",
++        "in": "path",
++        "required": true
++      },
++      {
++        "name": "path",
++        "in": "query",
++        "required": false
++      }
++    ],
++    "bodyRequired": false,
++    "bodyTypes": [],
++    "responseType": "json"
++  },
++  "create_server_file": {
++    "security": [
++      {
++        "OAuth2PasswordBearer": ["files:manage"]
++      },
++      {
++        "APIKeyCookie": []
++      }
++    ],
++    "access": {
++      "additional_checks": ["recent-interactive-verification"],
++      "allowed_roles": ["admin"],
++      "authentication": "required",
++      "classification": "permission",
++      "integration_tokens": "unsupported",
++      "required_permissions": ["files:manage"],
++      "resource_scope": "server",
++      "version": 1
++    },
++    "method": "POST",
++    "path": "/api/server/{server_name}/files/create",
++    "parameters": [
++      {
++        "name": "server_name",
++        "in": "path",
++        "required": true
++      }
++    ],
++    "bodyRequired": true,
++    "bodyTypes": ["application/json"],
++    "responseType": "json"
++  },
++  "download_server_file": {
++    "security": [
++      {
++        "OAuth2PasswordBearer": ["files:manage"]
++      },
++      {
++        "APIKeyCookie": []
++      }
++    ],
++    "access": {
++      "additional_checks": [],
++      "allowed_roles": ["admin"],
++      "authentication": "required",
++      "classification": "permission",
++      "integration_tokens": "unsupported",
++      "required_permissions": ["files:manage"],
++      "resource_scope": "server",
++      "version": 1
++    },
++    "method": "GET",
++    "path": "/api/server/{server_name}/files/download",
++    "parameters": [
++      {
++        "name": "server_name",
++        "in": "path",
++        "required": true
++      },
++      {
++        "name": "path",
++        "in": "query",
++        "required": true
++      }
++    ],
++    "bodyRequired": false,
++    "bodyTypes": [],
++    "responseType": "blob"
++  },
++  "move_server_file": {
++    "security": [
++      {
++        "OAuth2PasswordBearer": ["files:manage"]
++      },
++      {
++        "APIKeyCookie": []
++      }
++    ],
++    "access": {
++      "additional_checks": ["recent-interactive-verification"],
++      "allowed_roles": ["admin"],
++      "authentication": "required",
++      "classification": "permission",
++      "integration_tokens": "unsupported",
++      "required_permissions": ["files:manage"],
++      "resource_scope": "server",
++      "version": 1
++    },
++    "method": "POST",
++    "path": "/api/server/{server_name}/files/move",
++    "parameters": [
++      {
++        "name": "server_name",
++        "in": "path",
++        "required": true
++      }
++    ],
++    "bodyRequired": true,
++    "bodyTypes": ["application/json"],
++    "responseType": "json"
++  },
++  "read_server_file": {
++    "security": [
++      {
++        "OAuth2PasswordBearer": ["files:manage"]
++      },
++      {
++        "APIKeyCookie": []
++      }
++    ],
++    "access": {
++      "additional_checks": [],
++      "allowed_roles": ["admin"],
++      "authentication": "required",
++      "classification": "permission",
++      "integration_tokens": "unsupported",
++      "required_permissions": ["files:manage"],
++      "resource_scope": "server",
++      "version": 1
++    },
++    "method": "GET",
++    "path": "/api/server/{server_name}/files/text",
++    "parameters": [
++      {
++        "name": "server_name",
++        "in": "path",
++        "required": true
++      },
++      {
++        "name": "path",
++        "in": "query",
++        "required": true
++      }
++    ],
++    "bodyRequired": false,
++    "bodyTypes": [],
++    "responseType": "json"
++  },
++  "save_server_file": {
++    "security": [
++      {
++        "OAuth2PasswordBearer": ["files:manage"]
++      },
++      {
++        "APIKeyCookie": []
++      }
++    ],
++    "access": {
++      "additional_checks": ["recent-interactive-verification"],
++      "allowed_roles": ["admin"],
++      "authentication": "required",
++      "classification": "permission",
++      "integration_tokens": "unsupported",
++      "required_permissions": ["files:manage"],
++      "resource_scope": "server",
++      "version": 1
++    },
++    "method": "PUT",
++    "path": "/api/server/{server_name}/files/text",
++    "parameters": [
++      {
++        "name": "server_name",
++        "in": "path",
++        "required": true
++      }
++    ],
++    "bodyRequired": true,
++    "bodyTypes": ["application/json"],
++    "responseType": "json"
++  },
++  "upload_server_file": {
++    "security": [
++      {
++        "OAuth2PasswordBearer": ["files:manage"]
++      },
++      {
++        "APIKeyCookie": []
++      }
++    ],
++    "access": {
++      "additional_checks": ["recent-interactive-verification"],
++      "allowed_roles": ["admin"],
++      "authentication": "required",
++      "classification": "permission",
++      "integration_tokens": "unsupported",
++      "required_permissions": ["files:manage"],
++      "resource_scope": "server",
++      "version": 1
++    },
++    "method": "POST",
++    "path": "/api/server/{server_name}/files/upload",
++    "parameters": [
++      {
++        "name": "server_name",
++        "in": "path",
++        "required": true
++      }
++    ],
++    "bodyRequired": true,
++    "bodyTypes": ["multipart/form-data"],
++    "responseType": "json"
++  },
+   "get_permissions": {
+     "security": [
+       {

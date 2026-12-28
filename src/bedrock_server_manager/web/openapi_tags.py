@@ -31,6 +31,7 @@ OPENAPI_TAGS = [
         ),
         ("Server Settings", "Per-server application configuration."),
         ("Server Properties", "Bedrock server.properties configuration."),
+        ("Server Files", "Administrator file management within installed servers."),
         ("Server Access", "Server allowlists, player permissions, and bans."),
         ("Player Management", "Discover and manage the global player directory."),
         ("World Management", "Install, export, and reset server worlds."),

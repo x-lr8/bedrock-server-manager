@@ -7,6 +7,7 @@ from typing import Literal
 
 
 class Permission(StrEnum):
+    FILES_MANAGE = "files:manage"
     HEALTH_READ = "health:read"
     TOKENS_MANAGE = "tokens:manage"
     SESSIONS_MANAGE = "sessions:manage"
@@ -78,6 +79,11 @@ class PermissionSpec:
 
 PERMISSION_SPECS = MappingProxyType(
     {
+        Permission.FILES_MANAGE: PermissionSpec(
+            "Manage files inside installed Minecraft servers",
+            delegatable=False,
+            step_up=True,
+        ),
         Permission.HEALTH_READ: PermissionSpec(
             "Check application health and readiness",
             roles=("user", "moderator", "admin"),
