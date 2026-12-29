@@ -2,6 +2,7 @@
 
 import errno
 import logging
+from typing import Literal
 from urllib.parse import quote
 
 from fastapi import (
@@ -17,10 +18,11 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field, StrictBool
 from starlette.background import BackgroundTask
 
 from ...context import AppContext
-from ...core.server import file_manager
+from ...core.server import file_manager, world_settings
 from ...models.files import (
     FileCreate,
     FileListing,
@@ -227,3 +229,186 @@ async def download_file(
         },
         background=BackgroundTask(stream.close),
     )
+
+
+# World changes reuse the restricted file permission, operation lock and backups.
+class WorldDirectory(BaseModel):
+    name: str
+    size: int
+
+
+class WorldExperiments(BaseModel):
+    flags: dict[str, bool]
+    supported: dict[str, str]
+    revision: str
+
+
+class WorldSettingsView(BaseModel):
+    active: str
+    running: bool
+    worlds: list[WorldDirectory]
+    experiments: WorldExperiments | None = None
+    experiment_error: str | None = None
+
+
+class WorldSettingsChange(BaseModel):
+    action: Literal["select", "create", "rename", "experiments"]
+    active: str = Field(max_length=255)
+    world_name: str = Field(max_length=80)
+    revision: str | None = Field(default=None, max_length=64)
+    flags: dict[str, StrictBool] = Field(default_factory=dict, max_length=3)
+    confirmed: Literal[True]
+
+
+class WorldSettingsResult(BaseModel):
+    status: Literal["success"] = "success"
+    active: str
+    backup: str
+    message: str
+
+
+async def _active_world(server):
+    return (await server.properties.get_server_properties()).get(
+        "level-name", "Bedrock level"
+    )
+
+
+@router.get(
+    "/api/server/{server_name}/world/settings",
+    operation_id="get_world_settings",
+    response_model=WorldSettingsView,
+)
+async def get_world_settings(response: Response, server=Depends(file_server)):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        async with server.operation_lock:
+            active = await _active_world(server)
+            root = server.paths.server_dir
+            running = await server.is_running(force_scan=True)
+            worlds = await run_in_thread(world_settings.list_worlds, root)
+            experiments = None
+            error = None
+            if not running and any(item["name"] == active for item in worlds):
+                try:
+                    experiments = await run_in_thread(
+                        world_settings.read_experiments, root, active
+                    )
+                except (OSError, file_manager.FileManagerError):
+                    error = "Active world metadata cannot be safely read."
+            return WorldSettingsView(
+                active=active,
+                running=running,
+                worlds=worlds,
+                experiments=experiments,
+                experiment_error=error,
+            )
+    except (OSError, file_manager.FileManagerError) as error:
+        raise _error(error) from error
+
+
+@router.post(
+    "/api/server/{server_name}/world/settings",
+    operation_id="change_world_settings",
+    response_model=WorldSettingsResult,
+)
+async def change_world_settings(
+    payload: WorldSettingsChange, server=Depends(file_server)
+):
+    try:
+        async with server.operation_lock:
+            if await server.is_running(force_scan=True):
+                raise HTTPException(
+                    409, "Stop this Minecraft server before changing its world."
+                )
+            active = await _active_world(server)
+            if active != payload.active:
+                raise HTTPException(409, "Active world changed. Refresh and review.")
+            root = server.paths.server_dir
+            target = world_settings.name_ok(payload.world_name)
+            valid = await run_in_thread(world_settings.valid_world, root, active)
+            if payload.action == "experiments":
+                if (
+                    not valid
+                    or target != active
+                    or not payload.revision
+                    or not payload.flags
+                    or not set(payload.flags) <= world_settings.FLAGS.keys()
+                ):
+                    raise HTTPException(
+                        400, "Select the active world and supported experiment flags."
+                    )
+                current = await run_in_thread(
+                    world_settings.read_experiments, root, active
+                )
+                if current["revision"] != payload.revision:
+                    raise HTTPException(
+                        409, "World metadata changed. Refresh and review."
+                    )
+            elif payload.action == "select":
+                if target == active or not await run_in_thread(
+                    world_settings.valid_world, root, target
+                ):
+                    raise HTTPException(409, "Choose a different existing world.")
+            elif payload.action in {"create", "rename"}:
+                if target == active or await run_in_thread(
+                    world_settings.exists_name, root, target
+                ):
+                    raise HTTPException(
+                        409, "A world folder with this name already exists."
+                    )
+                if payload.action == "rename" and not valid:
+                    raise HTTPException(409, "Active world is missing or unsafe.")
+            # Always back up current properties; capture the world and its packs when it exists.
+            components = (
+                ["world", "server.properties"] if valid else ["server.properties"]
+            )
+            backup = await server.backups.create_snapshot(
+                mode="selected", components=components
+            )
+            if (
+                await server.is_running(force_scan=True)
+                or await _active_world(server) != active
+            ):
+                raise HTTPException(
+                    409, "Server state changed during backup. Refresh and review."
+                )
+            if payload.action == "experiments":
+                await run_in_thread(
+                    world_settings.write_experiments,
+                    root,
+                    active,
+                    payload.revision,
+                    payload.flags,
+                )
+                message = "Experiments saved. Start the server to apply changes."
+            else:
+                if payload.action == "rename":
+                    await run_in_thread(world_settings.copy_world, root, active, target)
+                elif payload.action == "create" and await run_in_thread(
+                    world_settings.exists_name, root, target
+                ):
+                    raise HTTPException(409, "Destination appeared during backup.")
+                elif payload.action == "select" and not await run_in_thread(
+                    world_settings.valid_world, root, target
+                ):
+                    raise HTTPException(409, "Selected world is no longer available.")
+                await server.properties.set_server_property("level-name", target)
+                active = target
+                message = "World selected. Start the server to apply changes."
+                if payload.action == "rename":
+                    message = "World copied and selected under the new name. The original folder is retained."
+                elif payload.action == "create":
+                    message = (
+                        "New world selected. Minecraft will generate it at next start."
+                    )
+            logger.info(
+                "World settings action %s completed for %s, backup %s",
+                payload.action,
+                server.server_name,
+                backup.backup_id,
+            )
+            return WorldSettingsResult(
+                active=active, backup=backup.backup_id, message=message
+            )
+    except (OSError, file_manager.FileManagerError) as error:
+        raise _error(error) from error

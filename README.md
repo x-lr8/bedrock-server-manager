@@ -132,6 +132,35 @@ Global settings write permission is required to change the plan.
 
 See the [fork product roadmap](ROADMAP.md) for planned enhancements.
 
+### World settings and experiments (development)
+
+On **Selected Server → Properties**, unrestricted administrators can inspect
+existing world directories and their approximate file sizes. The normal
+properties form treats `level-name` as read-only: `server-name` controls the
+advertised name, while `level-name` selects the actual world folder.
+
+Stop the Minecraft server before using the World settings panel. Select an
+existing world, explicitly confirm generation of a new world, or use Safe
+rename (copy & switch). Safe rename makes a complete copy under a new portable
+folder name and selects it only after the copy succeeds. It retains the original
+folder, requires extra storage, and does not change the internal world metadata
+or BSM instance identity. No folders are automatically deleted.
+
+Changes require confirmation and use the existing managed backup system to
+capture the active world and server properties first (properties only if no
+valid active world exists). Backup failure prevents changes. The server remains
+stopped after the operation. Existing file manager permissions and verification
+requirements apply. Direct filesystem edits remain an advanced operation.
+
+For the active stopped world, the experiments editor supports Beta APIs,
+Upcoming Creator Features and Experimental Creator Camera Features. Other
+flags and NBT data are preserved. Known flags can be enabled or disabled;
+experiment history cannot be cleared, and disabling may not reverse changes
+to the world or restore achievement eligibility. Unsupported or malformed
+metadata is not edited. Experimental features can affect compatibility and
+should only be changed when necessary. These controls require POSIX
+no-follow filesystem support, as does the file manager.
+
 ## Fork deployment and release workflow
 
 Custom Docker release tags (`vX.Y.Z-custom.N`) are intentionally excluded from

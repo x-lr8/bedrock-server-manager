@@ -41,13 +41,28 @@ async def post_properties_set(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid properties body."
         )
-    result = await properties_api.set_properties(
-        request=SetPropertiesRequest(
-            server_name=server_name, properties_to_update=properties_data
-        ),
-        app_context=app_context,
-    )
-    return result
+    # The general properties form cannot silently switch/create worlds.
+    server = app_context.get_server(server_name)
+    async with server.operation_lock:
+        if "level-name" in properties_data:
+            current = (await server.properties.get_server_properties()).get(
+                "level-name", "Bedrock level"
+            )
+            if properties_data["level-name"] != current:
+                raise HTTPException(
+                    409, "Use World settings to select, create or rename a world."
+                )
+            properties_data = {
+                key: value
+                for key, value in properties_data.items()
+                if key != "level-name"
+            }
+        return await properties_api.set_properties(
+            request=SetPropertiesRequest(
+                server_name=server_name, properties_to_update=properties_data
+            ),
+            app_context=app_context,
+        )
 
 
 @router.get(
