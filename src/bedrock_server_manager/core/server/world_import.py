@@ -107,11 +107,11 @@ def _inspect(archive, cancellation_event):
         return struct.unpack_from(fmt, raw, field[1])[0]
 
     title = tags.get(("LevelName",))
-    name = (
-        raw[title[1] + 2 : title[2]].decode("utf-8", errors="replace")
-        if title and title[0] == 8
-        else None
-    )
+    name = None
+    if title and title[0] == 8:
+        start = title[1] + 2
+        end = title[2]
+        name = raw[start:end].decode("utf-8", errors="replace")
     game_mode = value("GameType", 3, "<i")
     cheats = value("commandsEnabled", 1, "<B")
     creative_history = value("hasBeenLoadedInCreative", 1, "<B")
@@ -138,6 +138,7 @@ def _inspect(archive, cancellation_event):
                 f"{kind.title()} pack references present; installed dependencies are not verified."
             )
     seed = value("RandomSeed", 4, "<q")
+    has_creative_history = None if creative_history is None else bool(creative_history)
     return prefix, {
         "world_name": name,
         "game_mode": game_mode,
@@ -147,7 +148,7 @@ def _inspect(archive, cancellation_event):
         "file_count": len(files),
         "experiments": flags,
         "cheats": None if cheats is None else bool(cheats),
-        "creative_history": None if creative_history is None else bool(creative_history),
+        "creative_history": has_creative_history,
         "behavior_packs": packs["behavior"],
         "resource_packs": packs["resource"],
         "warnings": warnings,
@@ -187,6 +188,7 @@ def inspect_archive(path, cancellation_event=None):
 def import_inactive(root, path, name, revision, cancellation_event=None):
     """Validate the same archive again, stage it, and publish a new directory."""
     ws.name_ok(name)
+    folded_name = name.casefold()
     path = Path(path)
     try:
         with (
@@ -206,10 +208,8 @@ def import_inactive(root, path, name, revision, cancellation_event=None):
                         pass
                 parent = ws.worlds_root(root)
                 with fm.directory(root, ("worlds",)) as worlds_fd:
-                    if any(
-                        item.casefold() == name.casefold()
-                        for item in os.listdir(worlds_fd)
-                    ):
+                    existing = os.listdir(worlds_fd)
+                    if any(item.casefold() == folded_name for item in existing):
                         raise fm.FileManagerError(
                             "A world folder with this name already exists.", 409
                         )
@@ -229,10 +229,8 @@ def import_inactive(root, path, name, revision, cancellation_event=None):
                                 "Archive changed during import.", 409
                             )
                         check_cancellation(cancellation_event)
-                        if any(
-                            item.casefold() == name.casefold()
-                            for item in os.listdir(worlds_fd)
-                        ):
+                        existing = os.listdir(worlds_fd)
+                        if any(item.casefold() == folded_name for item in existing):
                             raise fm.FileManagerError(
                                 "Destination appeared during import.", 409
                             )

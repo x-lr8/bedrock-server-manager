@@ -46,7 +46,8 @@ def test_import_preserves_archive_and_existing_world(tmp_path, prefix):
     assert preview["revision"] == hashlib.sha256(before).hexdigest()
     wi.import_inactive(tmp_path, path, "Imported", preview["revision"])
     result = tmp_path / "worlds" / "Imported"
-    assert (result / "db/000002.ldb").read_bytes() == b"synthetic player and world bytes"
+    expected = b"synthetic player and world bytes"
+    assert (result / "db/000002.ldb").read_bytes() == expected
     assert (result / "level.dat").read_bytes() == metadata()
     assert (original / "db/test.ldb").read_bytes() == b"synthetic world"
     assert path.read_bytes() == before
@@ -126,9 +127,8 @@ async def test_import_requires_backup_and_never_selects(
     assert result.json()["active"] == "Original"
     assert await server.properties.get_server_property("level-name") == "Original"
     assert (original / "db/test.ldb").read_bytes() == b"synthetic world"
-    assert (root / "worlds/Imported/db/000002.ldb").read_bytes() == (
-        b"synthetic player and world bytes"
-    )
+    expected = b"synthetic player and world bytes"
+    assert (root / "worlds/Imported/db/000002.ldb").read_bytes() == expected
     assert backup.await_args.kwargs["components"] == ["world", "server.properties"]
     monkeypatch.setattr(server, "is_running", AsyncMock(return_value=True))
     blocked = await admin_auth_client.post(

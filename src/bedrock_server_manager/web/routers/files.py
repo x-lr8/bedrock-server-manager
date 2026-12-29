@@ -485,7 +485,9 @@ async def import_inactive_world(
                 raise HTTPException(
                     409, "A world folder with this name already exists or is active."
                 )
-            archive = await resolve_content_file(app_context, "worlds", payload.filename)
+            archive = await resolve_content_file(
+                app_context, "worlds", payload.filename
+            )
             preview = await run_in_thread(world_import.inspect_archive, archive)
             if preview["revision"] != payload.revision:
                 raise HTTPException(409, "Archive changed since preview.")
