@@ -196,6 +196,13 @@ resolution and World Health reporting remain future work. Phase 3 remains
 pending. Optional World Health reporting is a plugin candidate once the
 necessary read-only inspection contracts are available.
 
+World Settings also supports reversible removal of inactive worlds. The trash
+icon atomically moves the entire world directory into protected on-disk World
+Trash; restore returns it as inactive without replacing any existing folder.
+No automatic purge, permanent delete, or backup retention changes are made.
+The server must be stopped; the active world is protected. Trash retains disk
+usage and is not an independent backup.
+
 ## Delivery and safety guidelines
 
 - Preserve server IDs, world files, player records, permissions, schedules, and

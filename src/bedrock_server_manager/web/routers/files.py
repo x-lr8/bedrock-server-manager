@@ -22,7 +22,13 @@ from pydantic import BaseModel, Field, StrictBool
 from starlette.background import BackgroundTask
 
 from ...context import AppContext
-from ...core.server import file_manager, player_recovery, world_import, world_settings
+from ...core.server import (
+    file_manager,
+    player_recovery,
+    world_import,
+    world_settings,
+    world_trash,
+)
 from ...models.files import (
     FileCreate,
     FileListing,
@@ -244,10 +250,16 @@ class WorldExperiments(BaseModel):
     revision: str
 
 
+class TrashedWorld(BaseModel):
+    archive_id: str
+    name: str
+
+
 class WorldSettingsView(BaseModel):
     active: str
     running: bool
     worlds: list[WorldDirectory]
+    trash: list[TrashedWorld] = Field(default_factory=list)
     experiments: WorldExperiments | None = None
     experiment_error: str | None = None
 
@@ -287,6 +299,7 @@ async def get_world_settings(response: Response, server=Depends(file_server)):
             root = server.paths.server_dir
             running = await server.is_running(force_scan=True)
             worlds = await run_in_thread(world_settings.list_worlds, root)
+            trash = await run_in_thread(world_trash.list_trash, root)
             experiments = None
             error = None
             if not running and any(item["name"] == active for item in worlds):
@@ -300,6 +313,7 @@ async def get_world_settings(response: Response, server=Depends(file_server)):
                 active=active,
                 running=running,
                 worlds=worlds,
+                trash=trash,
                 experiments=experiments,
                 experiment_error=error,
             )
@@ -655,5 +669,63 @@ async def recover_player_copy(
                 backup=backup.backup_id,
                 message="Recovery copy created as inactive. Select it separately to test the recovered player.",
             )
+    except (OSError, file_manager.FileManagerError) as error:
+        raise _error(error) from error
+
+
+class WorldTrashRequest(BaseModel):
+    action: Literal["archive", "restore"]
+    active: str = Field(max_length=255)
+    world_name: str = Field(min_length=1, max_length=80)
+    archive_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    confirmed: Literal[True]
+
+
+class WorldTrashResult(BaseModel):
+    status: Literal["success"] = "success"
+    message: str
+    entry: TrashedWorld
+
+
+@router.post(
+    "/api/server/{server_name}/world/trash",
+    operation_id="change_world_trash",
+    response_model=WorldTrashResult,
+)
+async def change_world_trash(payload: WorldTrashRequest, server=Depends(file_server)):
+    try:
+        async with server.operation_lock:
+            if await server.is_running(force_scan=True):
+                raise HTTPException(
+                    409, "Stop the Minecraft server before moving worlds."
+                )
+            active = await _active_world(server)
+            if active != payload.active:
+                raise HTTPException(409, "Active world changed. Refresh and review.")
+            root = server.paths.server_dir
+            if payload.action == "archive":
+                if payload.archive_id is not None:
+                    raise HTTPException(400, "Archive ID is only used for restoration.")
+                entry = await run_in_thread(
+                    world_trash.archive_world, root, payload.world_name, active
+                )
+                message = "World moved to World Trash. Its files are retained."
+            else:
+                if not payload.archive_id:
+                    raise HTTPException(400, "Select a world trash entry to restore.")
+                entry = await run_in_thread(
+                    world_trash.restore_world,
+                    root,
+                    payload.archive_id,
+                    payload.world_name,
+                    active,
+                )
+                message = "World restored as inactive."
+            logger.info(
+                "World trash action %s completed for %s",
+                payload.action,
+                server.server_name,
+            )
+            return WorldTrashResult(message=message, entry=TrashedWorld(**entry))
     except (OSError, file_manager.FileManagerError) as error:
         raise _error(error) from error

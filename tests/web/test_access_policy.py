@@ -249,6 +249,7 @@ ROLE_BASELINE = {
     "import_inactive_world": ["admin"],
     "preview_player_recovery": ["admin"],
     "recover_player_copy": ["admin"],
+    "change_world_trash": ["admin"],
     "read_server_file": ["admin"],
     "save_server_file": ["admin"],
     "upload_server_file": ["admin"],
