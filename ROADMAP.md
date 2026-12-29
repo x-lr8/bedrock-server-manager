@@ -10,10 +10,27 @@ to `main`.
 | --- | --- | --- | --- |
 | custom.4 (released) | Network & Ports; World settings | Fleet view, configured overlap checks, editable network properties, saved deployment port pools and hostname, declared slot allocation, full Docker mapping, and copyable connection details; follow up with verified host bindings and richer transport-specific validation. Also add a safe world selector, explicit creation, copy-and-switch rename, and backed-up experiment edits. | Core for configuration and safety; optional future network diagnostics plugin. |
 | custom.5 (released) | World Import & recovery | Improve existing content import with validation, previews, local-player association and safe recovery of player data; pre-change backup and achievement-eligibility warnings where verifiable. | Core import, identity association, recovery and World Trash; scheduled world health reporting deferred to custom.6+. |
-| custom.6 (in development) | World health, server copying & diagnostics | On-demand offline world/player health checks (Phase 1); streamline existing backup-based server copy workflow, unused-port selection, and actionable startup/configuration diagnostics; avoid duplicating backup or restore engines. | Core offline inspection, copy and port allocation; optional scheduled diagnostic/advisory plugin. |
-| custom.7 | Player management | Extend global players and access/permission controls with activity summaries, safe per-player inventory/XP/position inspection and individual record recovery. No automatic modifications to live world databases. | Core identity, permissions and explicit player-record recovery; optional activity analytics plugin. |
-| custom.8 | File editor & configuration history | Build on the file manager, editor, logs and backups: validation, syntax highlighting, search, diffs, archive operations and reversible configuration changes. | Core editor, authorized writes, validation and restore; optional configuration drift/history reporting plugin. |
-| custom.9 | Server profiles & notifications | Family-friendly vanilla presets, add-on compatibility guidance, achievement-impact warnings, and optional notifications for crashes, failed backups, updates and capacity. Reuse current add-on, settings and alert mechanisms. | Core preset capabilities and safety validation; optional profile/advisory and external notification plugins. |
+| custom.6 (in development) | Separate frontend; World health & server diagnostics | Native UI migration into separate fork, on-demand offline world/player health checks, actionable startup/configuration and process diagnostics. | Core inspection and safety; optional scheduled diagnostic/advisory plugin. |
+| custom.7 | Server copying & player management | Streamline existing backup-based server copy workflow, unused-port selection, global player activity, safe inventory/XP/position inspection and explicit individual recovery. | Core copy, port allocation, identity and recovery; optional activity analytics plugin. |
+| custom.8 | Storage, file editor & maintenance | Disk usage, dry-run selective cleanup, validation, syntax highlighting, search, diffs, archive operations and reversible configuration changes. | Core authorized operations and restore; optional configuration drift/history reporting plugin. |
+| custom.9 | Disaster recovery | Application-level backup inspection, recovery readiness and improved restore guidance; preserve offline recovery requirements and reuse backup engine. | Core backup/restore and permission checks; optional health reporting plugin. |
+| custom.10 | Plugin management, profiles & notifications | Per-plugin reload, dependencies and diagnostics, family-friendly vanilla presets, add-on compatibility guidance and optional notification channels. | Core plugin controls, preset capabilities and safety; optional advisory and external notification plugins. |
+
+## Paired frontend development
+
+The [frontend fork](https://github.com/x-lr8/bsm-frontend) maintains native
+React source and the generated API client. Its
+[roadmap](https://github.com/x-lr8/bsm-frontend/blob/dev/ROADMAP.md) mirrors
+release targets here. The stable baseline preserves all eleven custom.5
+patches, while DEV includes the twelfth patch (World Health & Player
+Diagnostics). Earlier backend tags continue using their original build.
+New builds pin the exact matching source via `frontend-revision.txt`,
+test both components, and verify the HTTP contract. Update the frontend pin
+only after frontend tests and API generation succeed; promote together only
+after isolated DEV validation. No data migration or deployment changes are
+needed. The backend owns authorization, persistence and world safety; the
+frontend provides interactive workflows. Plugins remain optional automation,
+reporting and integrations.
 
 ## Core versus plugin architecture
 
@@ -51,11 +68,11 @@ native navigation/page integration must be verified separately.
 | Target | Proposed plugin | Scope and integration |
 | --- | --- | --- |
 | custom.6+ | World Health (optional) | On-demand or scheduled read-only world/backup health reports using supported core inspection APIs and diagnostic providers. Deeper integrity checks operate on a consistent offline/staged copy; remediation remains a separately confirmed core operation. Core import and association/recovery never depend on this plugin. |
-| custom.6 | Server Diagnostics | Interpret supported diagnostics, startup results and logs; report configuration/port conflicts, add-on issues and slow startup causes. Reuse diagnostic providers and lifecycle events; no automatic repair, restarts, Docker access or firewall changes. |
+| custom.6+ | Server Diagnostics | Interpret supported diagnostics, startup results and logs; report configuration/port conflicts, add-on issues and slow startup causes. Reuse diagnostic providers and lifecycle events; no automatic repair, restarts, Docker access or firewall changes. |
 | custom.7 | Player Activity | Opt-in join/leave/session summaries from supported player/lifecycle events or bounded log inspection; aggregate locally, configurable retention, no live LevelDB editing or alteration of access records. |
 | custom.8 | Configuration Audit | Optional change summaries and drift notifications using configuration events and read-only inspection. Core file editor and rollback remain authoritative; do not retain secrets or unrestricted file contents in reports. |
-| custom.9 | Server Profiles & Add-on Advisor | Optional reusable presets and compatibility advice. Preview changes and submit them through authorized core operations; required safety checks and achievement-impact indicators remain core. No automatic changes to existing worlds. |
-| custom.9 | External Notifications | Opt-in delivery of crash, failed-backup, update and capacity alerts via configurable channels. Reuse core events and diagnostics; do not duplicate existing in-game notifications or log credentials/payloads. |
+| custom.10 | Server Profiles & Add-on Advisor | Optional reusable presets and compatibility advice. Preview changes and submit them through authorized core operations; required safety checks and achievement-impact indicators remain core. No automatic changes to existing worlds. |
+| custom.10 | External Notifications | Opt-in delivery of crash, failed-backup, update and capacity alerts via configurable channels. Reuse core events and diagnostics; do not duplicate existing in-game notifications or log credentials/payloads. |
 
 Verified host-port/reachability reporting from custom.4 is also a candidate for
 the Server Diagnostics plugin, subject to an explicitly configured observation

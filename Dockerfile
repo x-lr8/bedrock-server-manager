@@ -1,47 +1,19 @@
-# Build the matching frontend release with the fork's source-level patch.
+# Build the tested immutable frontend revision from the separate fork.
 FROM node:24-bookworm-slim AS frontend-builder
 WORKDIR /frontend
 RUN apt-get update && \
     apt-get install -y --no-install-recommends git ca-certificates && \
     rm -rf /var/lib/apt/lists/*
-RUN git clone --depth 1 --branch 1.4.0 https://github.com/DMedina559/bsm-frontend.git . && \
-    test "$(git rev-parse HEAD)" = "c1c2c0b1f1d3d3760942990328a3d0ef73e0d5b0"
-COPY patches/bsm-frontend-1.4.0-show-all-fields.patch /tmp/show-all-fields.patch
-COPY patches/bsm-frontend-1.4.0-friends.patch /tmp/friends.patch
-COPY patches/bsm-frontend-1.4.0-files.patch /tmp/files.patch
-COPY patches/bsm-frontend-1.4.0-server-names.patch /tmp/server-names.patch
-COPY patches/bsm-frontend-1.4.0-network-ports.patch /tmp/network-ports.patch
-COPY patches/bsm-frontend-1.4.0-network-port-pools.patch /tmp/network-port-pools.patch
-COPY patches/bsm-frontend-1.4.0-world-settings.patch /tmp/world-settings.patch
-COPY patches/bsm-frontend-1.4.0-world-import.patch /tmp/world-import.patch
-COPY patches/bsm-frontend-1.4.0-player-recovery.patch /tmp/player-recovery.patch
-COPY patches/bsm-frontend-1.4.0-world-trash.patch /tmp/world-trash.patch
-COPY patches/bsm-frontend-1.4.0-world-purge.patch /tmp/world-purge.patch
-COPY patches/bsm-frontend-1.4.0-world-health.patch /tmp/world-health.patch
-RUN git apply --check /tmp/show-all-fields.patch && \
-    git apply /tmp/show-all-fields.patch && \
-    git apply --check /tmp/friends.patch && \
-    git apply /tmp/friends.patch && \
-    git apply --check /tmp/files.patch && \
-    git apply /tmp/files.patch && \
-    git apply --check /tmp/server-names.patch && \
-    git apply /tmp/server-names.patch && \
-    git apply --check /tmp/network-ports.patch && \
-    git apply /tmp/network-ports.patch && \
-    git apply --check /tmp/network-port-pools.patch && \
-    git apply /tmp/network-port-pools.patch && \
-    git apply --check /tmp/world-settings.patch && \
-    git apply /tmp/world-settings.patch && \
-    git apply --check /tmp/world-import.patch && \
-    git apply /tmp/world-import.patch && \
-    git apply --check /tmp/player-recovery.patch && \
-    git apply /tmp/player-recovery.patch && \
-    git apply --check /tmp/world-trash.patch && \
-    git apply /tmp/world-trash.patch && \
-    git apply --check /tmp/world-purge.patch && \
-    git apply /tmp/world-purge.patch && \
-    git apply --check /tmp/world-health.patch && \
-    git apply /tmp/world-health.patch && \
+COPY frontend-revision.txt /tmp/frontend-revision.txt
+RUN set -eu; \
+    revision="$(cat /tmp/frontend-revision.txt)"; \
+    printf '%s\n' "$revision" | grep -Eq '^[0-9a-f]{40}$'; \
+    git init .; \
+    git remote add origin https://github.com/x-lr8/bsm-frontend.git; \
+    git fetch --depth 1 origin "$revision"; \
+    git checkout --detach FETCH_HEAD; \
+    test "$(git rev-parse HEAD)" = "$revision"
+RUN \
     npm ci --no-audit --no-fund && \
     npm run api:check && \
     npm run test --workspace=bsm-frontend -- tests/unit/pages/WorldHealth.test.jsx tests/unit/pages/PlayerRecovery.test.jsx tests/unit/pages/WorldImport.test.jsx tests/unit/pages/WorldSettings.test.jsx tests/unit/pages/NetworkPorts.test.jsx tests/unit/pages/ServerProperties.test.jsx tests/unit/pages/GlobalPlayers.test.jsx tests/unit/pages/AccessControl.test.jsx tests/unit/pages/FileManager.test.jsx tests/unit/pages/Overview.test.jsx tests/unit/components/Sidebar.test.jsx tests/unit/pages/ServerConfig.test.jsx tests/unit/pages/Backups.test.jsx tests/unit/pages/Monitor.test.jsx tests/unit/pages/Content.test.jsx tests/unit/pages/OnlinePlayers.test.jsx && \
@@ -79,10 +51,16 @@ RUN apt-get update && \
 # Copy built wheel from builder stage
 COPY --from=python-builder /app/dist/ /app/dist/
 
-# Install both local wheels so the patched UI is used instead of PyPI frontend.
+# Install both local wheels so the paired fork UI is used instead of PyPI frontend.
 RUN pip install --upgrade pip && \
     pip install --upgrade --force --no-cache-dir $(ls /app/dist/bedrock_server_manager-*.whl)[mysql,mariadb,postgresql] /app/dist/bsm_frontend-*.whl && \
     rm -rf /app/dist
+
+# Fail the image build on a backend/frontend API contract mismatch.
+COPY frontend-revision.txt /app/frontend-revision.txt
+COPY --from=frontend-builder /frontend/packages/api-client/src/generated/openapi.json /tmp/frontend-openapi.json
+RUN python -c 'from bedrock_server_manager.web.contract import main; main()' --check /tmp/frontend-openapi.json && \
+    rm /tmp/frontend-openapi.json
 
 # Bedrock-compatible recovery engine; use prebuilt wheels, never a generic LevelDB.
 RUN pip install --no-cache-dir --only-binary=:all: amulet-leveldb==1.1.1 && \

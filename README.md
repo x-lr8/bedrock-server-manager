@@ -59,11 +59,13 @@ recreating a known XUID; a new connection or deliberate manual XUID registration
 can register it again. Restart running servers after removing access; deleting
 an entry does not immediately disconnect an online player.
 
-The Docker build applies the source patches in `patches/` to the pinned upstream
-`bsm-frontend` 1.4.0 release, tests the properties page, compiles it, and installs
-the resulting frontend wheel alongside the backend. The normal Python package
-install still uses the upstream frontend; use the fork's Docker image for this
-enhancement.
+The Docker build uses the separate [custom frontend fork](https://github.com/x-lr8/bsm-frontend)
+at the exact commit recorded in `frontend-revision.txt`. It runs the frontend
+regression tests, compiles and installs its wheel alongside the backend, and
+verifies the generated HTTP contract against the installed backend. The normal
+Python package install still uses the upstream frontend; use the fork's Docker
+image for these enhancements. Earlier release tags retain the original
+patch-based build, so existing production deployments are unchanged.
 
 ### Server File Manager
 
@@ -130,7 +132,7 @@ These checks are not an atomic reservation against concurrent external edits.
 Review mappings, router rules, and actual client connectivity separately.
 Global settings write permission is required to change the plan.
 
-See the [fork product roadmap](ROADMAP.md) for planned enhancements.
+See the [fork product roadmap](ROADMAP.md) and [frontend roadmap](https://github.com/x-lr8/bsm-frontend/blob/dev/ROADMAP.md) for planned enhancements.
 
 ### World settings and experiments (development)
 
@@ -207,7 +209,7 @@ A rolling registry tag does not automatically update an existing container.
 
 Both workflows use separate concurrency groups and explicit repository/branch
 guards. They run the targeted backend regression tests, build the Docker image
-with the patched frontend, smoke-test the installed application and the
+with the pinned custom frontend, smoke-test the installed application and the
 Show All Fields, Add Friend, File Manager, and Rename Server UI assets, and publish to GHCR
 only after those checks pass. The dev workflow never writes `latest`,
 production's `sha-*` tags, or custom release tags. The production release
@@ -222,7 +224,7 @@ workflows.
 Enable GitHub Actions for the fork if prompted. GHCR packages may initially
 be private; authenticate the registry client if required. When upgrading
 upstream, update `BSM_BASE_VERSION` in both workflows and rebase/test the
-frontend patches against the new pinned frontend version.
+frontend changes in the separate fork against the updated backend contract.
 
 To build locally without publishing:
 
@@ -282,3 +284,21 @@ publication; do not use it for code changes that require testing.
 <div style="text-align: center;">
     <img src="https://raw.githubusercontent.com/dmedina559/bedrock-server-manager/main/docs/images/web_install_addons.png" alt="ICON" width="400" height="200">
 </div>
+
+
+## Paired frontend and backend development
+
+Make React changes in `x-lr8/bsm-frontend` on DEV, and make Python, CLI, API
+and plugin changes in this repository on DEV. From the backend checkout run
+`python scripts/export_openapi.py --output <frontend>/packages/api-client/src/generated/openapi.json`;
+then in the frontend checkout run `npm run api:generate`, `npm run api:check`,
+the regression tests and the build. Commit the frontend source and generated
+client, and update `frontend-revision.txt` to the tested full commit SHA on
+backend DEV. The Docker build checks that schema against the installed backend.
+No secrets or deployment-specific values are needed.
+
+A frontend commit alone does not publish a BSM image. Only this backend's
+development image workflow publishes `:dev`; production remains on the
+existing versioned image until the tested matching frontend and backend are
+explicitly promoted. Do not independently publish packages under upstream
+PyPI/npm names. Older backend tags retain their original Docker recipes.
