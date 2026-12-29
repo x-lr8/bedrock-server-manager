@@ -17,6 +17,7 @@ COPY patches/bsm-frontend-1.4.0-world-import.patch /tmp/world-import.patch
 COPY patches/bsm-frontend-1.4.0-player-recovery.patch /tmp/player-recovery.patch
 COPY patches/bsm-frontend-1.4.0-world-trash.patch /tmp/world-trash.patch
 COPY patches/bsm-frontend-1.4.0-world-purge.patch /tmp/world-purge.patch
+COPY patches/bsm-frontend-1.4.0-world-health.patch /tmp/world-health.patch
 RUN git apply --check /tmp/show-all-fields.patch && \
     git apply /tmp/show-all-fields.patch && \
     git apply --check /tmp/friends.patch && \
@@ -39,9 +40,11 @@ RUN git apply --check /tmp/show-all-fields.patch && \
     git apply /tmp/world-trash.patch && \
     git apply --check /tmp/world-purge.patch && \
     git apply /tmp/world-purge.patch && \
+    git apply --check /tmp/world-health.patch && \
+    git apply /tmp/world-health.patch && \
     npm ci --no-audit --no-fund && \
     npm run api:check && \
-    npm run test --workspace=bsm-frontend -- tests/unit/pages/PlayerRecovery.test.jsx tests/unit/pages/WorldImport.test.jsx tests/unit/pages/WorldSettings.test.jsx tests/unit/pages/NetworkPorts.test.jsx tests/unit/pages/ServerProperties.test.jsx tests/unit/pages/GlobalPlayers.test.jsx tests/unit/pages/AccessControl.test.jsx tests/unit/pages/FileManager.test.jsx tests/unit/pages/Overview.test.jsx tests/unit/components/Sidebar.test.jsx tests/unit/pages/ServerConfig.test.jsx tests/unit/pages/Backups.test.jsx tests/unit/pages/Monitor.test.jsx tests/unit/pages/Content.test.jsx tests/unit/pages/OnlinePlayers.test.jsx && \
+    npm run test --workspace=bsm-frontend -- tests/unit/pages/WorldHealth.test.jsx tests/unit/pages/PlayerRecovery.test.jsx tests/unit/pages/WorldImport.test.jsx tests/unit/pages/WorldSettings.test.jsx tests/unit/pages/NetworkPorts.test.jsx tests/unit/pages/ServerProperties.test.jsx tests/unit/pages/GlobalPlayers.test.jsx tests/unit/pages/AccessControl.test.jsx tests/unit/pages/FileManager.test.jsx tests/unit/pages/Overview.test.jsx tests/unit/components/Sidebar.test.jsx tests/unit/pages/ServerConfig.test.jsx tests/unit/pages/Backups.test.jsx tests/unit/pages/Monitor.test.jsx tests/unit/pages/Content.test.jsx tests/unit/pages/OnlinePlayers.test.jsx && \
     npm run build:editable
 
 # Stage 2: Python Build

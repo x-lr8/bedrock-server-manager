@@ -9,8 +9,8 @@ to `main`.
 | Target | Focus | Planned work | Implementation |
 | --- | --- | --- | --- |
 | custom.4 (released) | Network & Ports; World settings | Fleet view, configured overlap checks, editable network properties, saved deployment port pools and hostname, declared slot allocation, full Docker mapping, and copyable connection details; follow up with verified host bindings and richer transport-specific validation. Also add a safe world selector, explicit creation, copy-and-switch rename, and backed-up experiment edits. | Core for configuration and safety; optional future network diagnostics plugin. |
-| custom.5 (in development) | World Import & recovery | Improve existing content import with validation, previews, local-player association and safe recovery of player data; pre-change backup and achievement-eligibility warnings where verifiable. | Core import, identity association and recovery; optional read-only world health reporting plugin. |
-| custom.6 | Server copying & diagnostics | Streamline existing backup-based server copy workflow, unused-port selection, and actionable startup/configuration diagnostics; avoid duplicating backup or restore engines. | Core copy and port allocation; diagnostic/advisory plugin. |
+| custom.5 (released) | World Import & recovery | Improve existing content import with validation, previews, local-player association and safe recovery of player data; pre-change backup and achievement-eligibility warnings where verifiable. | Core import, identity association, recovery and World Trash; scheduled world health reporting deferred to custom.6+. |
+| custom.6 (in development) | World health, server copying & diagnostics | On-demand offline world/player health checks (Phase 1); streamline existing backup-based server copy workflow, unused-port selection, and actionable startup/configuration diagnostics; avoid duplicating backup or restore engines. | Core offline inspection, copy and port allocation; optional scheduled diagnostic/advisory plugin. |
 | custom.7 | Player management | Extend global players and access/permission controls with activity summaries, safe per-player inventory/XP/position inspection and individual record recovery. No automatic modifications to live world databases. | Core identity, permissions and explicit player-record recovery; optional activity analytics plugin. |
 | custom.8 | File editor & configuration history | Build on the file manager, editor, logs and backups: validation, syntax highlighting, search, diffs, archive operations and reversible configuration changes. | Core editor, authorized writes, validation and restore; optional configuration drift/history reporting plugin. |
 | custom.9 | Server profiles & notifications | Family-friendly vanilla presets, add-on compatibility guidance, achievement-impact warnings, and optional notifications for crashes, failed backups, updates and capacity. Reuse current add-on, settings and alert mechanisms. | Core preset capabilities and safety validation; optional profile/advisory and external notification plugins. |
@@ -50,7 +50,7 @@ native navigation/page integration must be verified separately.
 
 | Target | Proposed plugin | Scope and integration |
 | --- | --- | --- |
-| custom.5 | World Health (optional) | On-demand or scheduled read-only world/backup health reports using supported core inspection APIs and diagnostic providers. Deeper integrity checks operate on a consistent offline/staged copy; remediation remains a separately confirmed core operation. Core import and association/recovery never depend on this plugin. |
+| custom.6+ | World Health (optional) | On-demand or scheduled read-only world/backup health reports using supported core inspection APIs and diagnostic providers. Deeper integrity checks operate on a consistent offline/staged copy; remediation remains a separately confirmed core operation. Core import and association/recovery never depend on this plugin. |
 | custom.6 | Server Diagnostics | Interpret supported diagnostics, startup results and logs; report configuration/port conflicts, add-on issues and slow startup causes. Reuse diagnostic providers and lifecycle events; no automatic repair, restarts, Docker access or firewall changes. |
 | custom.7 | Player Activity | Opt-in join/leave/session summaries from supported player/lifecycle events or bounded log inspection; aggregate locally, configurable retention, no live LevelDB editing or alteration of access records. |
 | custom.8 | Configuration Audit | Optional change summaries and drift notifications using configuration events and read-only inspection. Core file editor and rollback remain authoritative; do not retain secrets or unrestricted file contents in reports. |
@@ -192,9 +192,7 @@ Limits: 8 GiB source world, 100,000 files, 500 inspected player records,
 5 million visible database keys, and at least twice the source size plus
 64 MiB of free staging space. The workflow supports local-to-existing-linked
 player recovery within one world; cross-world/advanced player editing, identity
-resolution and World Health reporting remain future work. Phase 3 remains
-pending. Optional World Health reporting is a plugin candidate once the
-necessary read-only inspection contracts are available.
+resolution and World Health reporting remain future work. Phase 3 begins in custom.6 with guarded on-demand world health diagnostics. Optional scheduled World Health reporting remains a plugin candidate once a scoped inspection contract is available.
 
 World Settings also supports reversible removal of inactive worlds. The trash
 icon atomically moves the entire world directory into protected on-disk World
@@ -217,3 +215,41 @@ guarantee of physically reclaimed storage (snapshots, compression and clones).
   or player information in public documentation or test fixtures.
 - Test existing custom functionality, build the development image, and confirm
   behavior on an isolated deployment before releasing a versioned production image.
+
+## World health & player diagnostics — custom.6 phase 1
+
+Audit: BSM already lists player identities, world metadata, installed/active
+and orphaned add-ons, operation and application diagnostics, and managed
+backup inspection/verification. The custom player recovery engine already
+opens a private offline copy with a Bedrock-compatible native library.
+The add-on inventory reconciles UUIDs in the selected world's pack directory;
+it does not establish exact version/dependency compatibility, server-level
+pack resolution, or scripting experiment requirements. Backup verification
+does not validate every chunk or player association.
+
+Phase 1 adds an unrestricted-admin, on-demand read-only inspection in World
+Settings for any existing active or inactive world. It uses the existing
+operation lock, stopped-state checks, staging limits and source revision
+checks; it only opens the copied LevelDB. The report includes level.dat
+readability, CURRENT/manifest presence, recognized player NBT records and
+identity links, XP/inventory/position/health previews and cautious discrepancy
+hints, experiment/creative/cheat indicators, and bounded exact UUID/version
+checks of explicit pack references and direct dependencies in world-local
+and server-level pack directories. It reports unknown or unsupported results
+rather than promising data integrity, achievement eligibility, identity
+resolution or add-on runtime compatibility. No data or backups are edited,
+no worlds are activated, and nothing is automatically recovered. Reports
+are local to the requesting admin and not persisted by the feature.
+
+Architecture decision: keep the guarded offline inspection engine and
+interactive permission-checked report in core, sharing the player recovery
+primitives. This is the foundation for an optional World Health reporting
+plugin, not a plugin installation. A future opt-in plugin may schedule
+bounded checks against consistent offline copies or verified backups and
+publish aggregate findings through existing diagnostic providers; it must
+never scan live LevelDB, persist personal inventories or trigger repairs.
+Before enabling it, expose a scoped typed inspection contract and test
+permissions, scheduling, unloading and report retention. Full logical
+database/chunk validation, backup comparison, advanced identity matching
+and automatic monitoring remain pending. Explicit recovery remains the
+existing backed-up copy-only core workflow.

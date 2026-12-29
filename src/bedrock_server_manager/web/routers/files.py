@@ -25,6 +25,7 @@ from ...context import AppContext
 from ...core.server import (
     file_manager,
     player_recovery,
+    world_health,
     world_import,
     world_settings,
     world_trash,
@@ -557,6 +558,54 @@ class RecoveryRecord(BaseModel):
     inventory: list[RecoveryItem] = Field(default_factory=list)
     armor: list[RecoveryItem] = Field(default_factory=list)
     ender_chest: list[RecoveryItem] = Field(default_factory=list)
+
+
+class WorldHealthFinding(BaseModel):
+    severity: Literal["info", "warning"]
+    message: str
+
+
+class WorldHealthReport(BaseModel):
+    world: str
+    revision: str
+    metadata: Literal["readable", "unavailable"]
+    database: Literal["player_records_readable", "unavailable"]
+    pack_references: int | None
+    records: list[RecoveryRecord]
+    findings: list[WorldHealthFinding]
+    omitted_findings: int
+
+
+@router.get(
+    "/api/server/{server_name}/world/health",
+    operation_id="inspect_world_health",
+    response_model=WorldHealthReport,
+)
+async def inspect_world_health(
+    response: Response,
+    world: str = Query(..., min_length=1, max_length=80),
+    server=Depends(file_server),
+):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        async with server.operation_lock:
+            if await server.is_running(force_scan=True):
+                raise HTTPException(
+                    409, "Stop the Minecraft server before diagnostics."
+                )
+            world_settings.name_ok(world)
+            active = await _active_world(server)
+            result = await run_in_thread(
+                world_health.inspect, server.paths.server_dir, world
+            )
+            if (
+                await server.is_running(force_scan=True)
+                or await _active_world(server) != active
+            ):
+                raise HTTPException(409, "Server state changed. Inspect again.")
+            return WorldHealthReport(**result)
+    except (OSError, file_manager.FileManagerError) as error:
+        raise _error(error) from error
 
 
 class PlayerRecoveryPreview(BaseModel):
