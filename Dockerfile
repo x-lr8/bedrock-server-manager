@@ -11,6 +11,7 @@ COPY patches/bsm-frontend-1.4.0-friends.patch /tmp/friends.patch
 COPY patches/bsm-frontend-1.4.0-files.patch /tmp/files.patch
 COPY patches/bsm-frontend-1.4.0-server-names.patch /tmp/server-names.patch
 COPY patches/bsm-frontend-1.4.0-network-ports.patch /tmp/network-ports.patch
+COPY patches/bsm-frontend-1.4.0-network-port-pools.patch /tmp/network-port-pools.patch
 RUN git apply --check /tmp/show-all-fields.patch && \
     git apply /tmp/show-all-fields.patch && \
     git apply --check /tmp/friends.patch && \
@@ -21,6 +22,8 @@ RUN git apply --check /tmp/show-all-fields.patch && \
     git apply /tmp/server-names.patch && \
     git apply --check /tmp/network-ports.patch && \
     git apply /tmp/network-ports.patch && \
+    git apply --check /tmp/network-port-pools.patch && \
+    git apply /tmp/network-port-pools.patch && \
     npm ci --no-audit --no-fund && \
     npm run api:check && \
     npm run test --workspace=bsm-frontend -- tests/unit/pages/NetworkPorts.test.jsx tests/unit/pages/ServerProperties.test.jsx tests/unit/pages/GlobalPlayers.test.jsx tests/unit/pages/AccessControl.test.jsx tests/unit/pages/FileManager.test.jsx tests/unit/pages/Overview.test.jsx tests/unit/components/Sidebar.test.jsx tests/unit/pages/ServerConfig.test.jsx tests/unit/pages/Backups.test.jsx tests/unit/pages/Monitor.test.jsx tests/unit/pages/Content.test.jsx tests/unit/pages/OnlinePlayers.test.jsx && \

@@ -101,21 +101,36 @@ references.
 ### Network & Ports (development)
 
 Open **Fleet → Network & Ports** with fleet-wide administrator access to review
-configured IPv4 and IPv6 ports, LAN visibility, transport, and potential overlaps
-across managed servers (including stopped instances). Choose a stopped server,
-suggest an unused configured port pair, review changes, and save through the
-existing properties API. No server restart is requested. The page re-reads the
-fleet before saving and blocks writes when a conflict, stale draft, or unreadable
-server prevents validation.
+configured ports, LAN visibility, transport, and overlaps across registered
+servers, including stopped instances.
 
-A planning-only Docker Compose preview separates host ports from container ports,
-with an optional connection hostname. The preview is not applied or persisted.
-This first version does not inspect real sockets, Docker bindings, router NAT,
-firewalls, or external connectivity. Review custom NetherNet UDP mappings manually;
-they are shown and editable, but not interpreted or automatically rewritten.
+In **Deployment port pools**, enter an optional connection hostname and one or
+more ranges. Each range has a first container port, first external host port,
+and number of consecutive two-port slots (up to 128 slots in total). For example,
+three slots beginning at container port 19132 and host port 25100 reserve
+container pairs 19132–19137 and host pairs 25100–25105. Save the plan to BSM's
+existing global settings. Configure each deployment independently; no deployment
+values are required, and an empty pool list retains manual planning.
 
-See the [fork product roadmap](ROADMAP.md) for planned enhancements and the
-upstream capabilities that should be reused.
+Review assigned and available slots, copy the full Docker Compose port mapping
+(including unused slots), and use matching host port ranges when configuring
+router forwarding. Choose a stopped server and select an available declared
+slot. BSM derives the host mapping and suggested connection details from the
+plan. Selecting a slot disables default LAN visibility and updates empty or
+recognized numeric NetherNet UDP mappings; custom syntax is preserved for manual
+review. Server writes are blocked for configured overlaps, invalid or out-of-pool
+pairs, mismatched recognized mappings, unreadable peers, and changed drafts.
+No server restart is requested. Saving the deployment plan does not change
+existing server properties.
+
+The plan and copyable connection details are informational, not verified
+reachability. BSM does not inspect live host sockets, publish Docker ports,
+change DNS or router/firewall settings, or perform external connectivity tests.
+These checks are not an atomic reservation against concurrent external edits.
+Review mappings, router rules, and actual client connectivity separately.
+Global settings write permission is required to change the plan.
+
+See the [fork product roadmap](ROADMAP.md) for planned enhancements.
 
 ## Fork deployment and release workflow
 

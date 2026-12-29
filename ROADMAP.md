@@ -8,14 +8,14 @@ to `main`.
 
 | Target | Focus | Planned work |
 | --- | --- | --- |
-| custom.4 | Network & Ports | Fleet view, configured port overlap checks, unused pair suggestions, network properties editor, host/container mapping preview; follow up with verified host bindings, deployment-wide mapping plans, shareable connection cards and documented transport-specific validation. |
+| custom.4 | Network & Ports | Fleet view, configured overlap checks, editable network properties, saved deployment port pools and hostname, declared slot allocation, full Docker mapping, and copyable connection details; follow up with verified host bindings and richer transport-specific validation. |
 | custom.5 | World Import & recovery | Improve existing content import with validation, previews, local-player association and safe recovery of player data; pre-change backup and achievement-eligibility warnings where verifiable. |
 | custom.6 | Server copying & diagnostics | Streamline existing backup-based server copy workflow, unused-port selection, and actionable startup/configuration diagnostics; avoid duplicating backup or restore engines. |
 | custom.7 | Player management | Extend global players and access/permission controls with activity summaries, safe per-player inventory/XP/position inspection and individual record recovery. No automatic modifications to live world databases. |
 | custom.8 | File editor & configuration history | Build on the file manager, editor, logs and backups: validation, syntax highlighting, search, diffs, archive operations and reversible configuration changes. |
 | custom.9 | Server profiles & notifications | Family-friendly vanilla presets, add-on compatibility guidance, achievement-impact warnings, and optional notifications for crashes, failed backups, updates and capacity. Reuse current add-on, settings and alert mechanisms. |
 
-## Network & Ports — audit and initial implementation
+## Network & Ports — audit and development implementation
 
 Existing BSM support:
 
@@ -38,13 +38,19 @@ the fleet to check for changed configuration and stopped status. This is a UI
 planning check, not an atomic fleet reservation or protection against concurrent
 external edits. The existing Properties editor remains available.
 
-The Docker/connection preview is informational only. Host ports and optional
-hostname entered in the page are not persisted or published to an external
-service. It does not change Docker, host network, DNS, or firewall configuration;
-host availability, custom transport mappings, and actual client reachability
-must be verified separately. A later phase can add richer deployment plans and
-backend validation without requiring privileged host or Docker socket access
-by default.
+Phase 2 saves an optional hostname and configurable port pools in the existing
+global settings API. Each pool consists of sequential two-port container and host
+slots. It validates pool boundaries and overlaps, restricts suggested allocations
+to the declared slots, flags out-of-pool servers, and generates a deployment-wide
+Docker mapping including unused slots. Saving the plan is independent of server
+writes. Slot selection derives the external ports and updates only empty or
+recognized numeric NetherNet mappings; other syntax is preserved for review.
+
+The Docker/connection preview and copyable connection details are informational
+only. It does not change Docker, host networking, DNS, or router/firewall rules.
+Host availability, custom transport mappings, and actual client reachability
+must be verified separately; no privileged Docker socket or external probe is
+required. Future work may add verified host bindings and richer shareable cards.
 
 ## Delivery and safety guidelines
 
