@@ -8,8 +8,8 @@ to `main`.
 
 | Target | Focus | Planned work |
 | --- | --- | --- |
-| custom.4 | Network & Ports; World settings | Fleet view, configured overlap checks, editable network properties, saved deployment port pools and hostname, declared slot allocation, full Docker mapping, and copyable connection details; follow up with verified host bindings and richer transport-specific validation. Also add a safe world selector, explicit creation, copy-and-switch rename, and backed-up experiment edits. |
-| custom.5 | World Import & recovery | Improve existing content import with validation, previews, local-player association and safe recovery of player data; pre-change backup and achievement-eligibility warnings where verifiable. |
+| custom.4 (released) | Network & Ports; World settings | Fleet view, configured overlap checks, editable network properties, saved deployment port pools and hostname, declared slot allocation, full Docker mapping, and copyable connection details; follow up with verified host bindings and richer transport-specific validation. Also add a safe world selector, explicit creation, copy-and-switch rename, and backed-up experiment edits. |
+| custom.5 (in development) | World Import & recovery | Improve existing content import with validation, previews, local-player association and safe recovery of player data; pre-change backup and achievement-eligibility warnings where verifiable. |
 | custom.6 | Server copying & diagnostics | Streamline existing backup-based server copy workflow, unused-port selection, and actionable startup/configuration diagnostics; avoid duplicating backup or restore engines. |
 | custom.7 | Player management | Extend global players and access/permission controls with activity summaries, safe per-player inventory/XP/position inspection and individual record recovery. No automatic modifications to live world databases. |
 | custom.8 | File editor & configuration history | Build on the file manager, editor, logs and backups: validation, syntax highlighting, search, diffs, archive operations and reversible configuration changes. |
@@ -63,6 +63,38 @@ Safe rename copies the complete world and retains the source, so failure
 cannot delete the original directory. The NBT editor modifies supported
 experiment flags only, preserves unknown metadata and history, and checks the
 metadata revision before writing. It does not attempt to restore achievements.
+
+## World Import & Recovery — upstream audit and Phase 1
+
+Existing BSM already provides a content library, .mcworld upload and download,
+active-world import/export/reset, lifecycle handling, operation locks, staged
+archive extraction, rollback and managed backups. The legacy import replaces the
+active world. World Settings already provides backed-up world selection and
+lossless experiment editing. Global player management concerns authenticated
+identities and access control, not Bedrock LevelDB player-record migration.
+
+Phase 1 adds a non-overwriting World Import wizard in World Settings, using
+the existing content library and backup engine. Compatible ZIP archives are
+accepted alongside .mcworld archives; ZIP installation is restricted to the
+new wizard. Archive previews check metadata, bounded extraction sizes, safe
+paths, and required LevelDB files and display known experiment/cheat indicators
+and pack counts. These checks are not a complete LevelDB integrity or
+achievement-eligibility verifier. Seed values are returned as exact strings.
+World template uploads cannot overwrite a same-named library archive.
+
+Import requires an unrestricted administrator, stopped server, explicit
+confirmation, current active-world identity, current archive SHA-256 and a
+successful safety backup. The archive is revalidated, staged, and published only
+to a previously unused world directory; the existing active world, properties,
+source archive, and player database bytes remain unchanged. Activation is a
+separate explicit World Settings operation. Current limits are 2 GiB compressed,
+8 GiB expanded and 100,000 archive entries. The feature is POSIX-only, like
+the existing World Settings file operations. The legacy .mcworld replacement
+endpoint remains available with a clearer UI warning.
+
+Phase 2 (player-record association) and Phase 3 (deeper world health and
+recovery) are pending. Player records are never edited in Phase 1; no achievement
+flags are changed and no claim is made about eligibility or account mapping.
 
 ## Delivery and safety guidelines
 

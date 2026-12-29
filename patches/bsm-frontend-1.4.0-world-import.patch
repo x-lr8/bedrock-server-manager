@@ -1,0 +1,455 @@
+--- a/frontend/src/features/worlds/WorldSettings.jsx
++++ b/frontend/src/features/worlds/WorldSettings.jsx
+@@ -10,6 +10,7 @@
+ import { queryKeys } from "../../app/queryKeys";
+ import { callOperation } from "../../api/operations";
+ import "../../pages/NetworkPorts.css";
++import WorldImport from "./WorldImport";
+ 
+ function WorldEditor({ server, data, query, blocked, canWrite }) {
+   const [selection, setSelection] = useState("");
+@@ -197,6 +198,12 @@
+           Safe rename (copy &amp; switch)
+         </button>
+       </div>
++      <WorldImport
++        server={server}
++        data={data}
++        disabled={disabled}
++        onImported={() => query.refetch()}
++      />
+       <h3>World experiments</h3>
+       <p className="form-help-text">
+         Experiments can permanently change world compatibility and achievement
+--- a/frontend/src/pages/Content.jsx
++++ b/frontend/src/pages/Content.jsx
+@@ -138,7 +138,9 @@
+   const handleInstall = async (item) => {
+     if (
+       !(await confirmAction(
+-        `Install ${item.name} to server ${selectedServer}? Server will restart.`,
++        activeTab === "worlds"
++          ? `Replace the ACTIVE world on ${selectedServer} with ${item.name}? This replaces its world data. For a non-overwriting import, use Properties → World settings → World import instead.`
++          : `Install ${item.name} to server ${selectedServer}? Server will restart.`,
+       ))
+     )
+       return;
+@@ -878,7 +880,7 @@
+               <Upload size={18} />
+               Upload{" "}
+               {activeTab === "worlds"
+-                ? "World (.mcworld)"
++                ? "World (.mcworld, .zip)"
+                 : "Addon (.mcpack, .mcaddon)"}
+             </h3>
+             <input
+@@ -895,7 +897,9 @@
+                 marginTop: "calc(5px * var(--bsm-spacing-scale))",
+               }}
+             >
+-              Uploaded files will appear in the list below.
++              Uploaded files will appear in the list below.{" "}
++              {activeTab === "worlds" &&
++                "Use Properties → World settings → World import to preview and safely import a separate world."}
+             </p>
+           </div>
+         )}
+@@ -996,7 +1000,11 @@
+                                 "calc(5px * var(--bsm-spacing-scale)) calc(12px * var(--bsm-spacing-scale))",
+                               fontSize: "var(--bsm-small-size)",
+                             }}
+-                            disabled={actionLoading}
++                            disabled={
++                              actionLoading ||
++                              (activeTab === "worlds" &&
++                                item.name.toLowerCase().endsWith(".zip"))
++                            }
+                             type="button"
+                           >
+                             <HardDriveDownload size={14} /> Install
+--- /dev/null
++++ b/frontend/src/features/worlds/WorldImport.jsx
+@@ -0,0 +1,252 @@
++import { useState } from "react";
++import { useQuery } from "@tanstack/react-query";
++import { callOperation } from "../../api/operations";
++import { request } from "../../api/transport";
++import { useResourceMutation } from "../../app/resourceQueries";
++import { useDialog } from "../../contexts/DialogContext";
++import { useToast } from "../../contexts/ToastContext";
++import { useOnline } from "../../app/useOnline";
++import { useAuth } from "../../contexts/AuthContext";
++import { getPreferenceIdentity } from "../../app/backendIdentity";
++import { queryKeys } from "../../app/queryKeys";
++
++const gameModes = [
++  "Survival",
++  "Creative",
++  "Adventure",
++  "Survival spectator",
++  "Creative spectator",
++  "Default",
++  "Spectator",
++];
++const difficulties = ["Peaceful", "Easy", "Normal", "Hard"];
++
++export default function WorldImport({ server, data, disabled, onImported }) {
++  const [open, setOpen] = useState(false);
++  const [filename, setFilename] = useState("");
++  const [name, setName] = useState("");
++  const [preview, setPreview] = useState(null);
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState("");
++  const { addToast } = useToast();
++  const { confirmAction } = useDialog();
++  const online = useOnline();
++  const { user, sessionGeneration } = useAuth() ?? {};
++  const identity = getPreferenceIdentity(user);
++  const base = "/api/server/" + encodeURIComponent(server) + "/world";
++  const library = useQuery({
++    queryKey: ["world-import-library", identity, sessionGeneration, server],
++    enabled: open && online && Boolean(identity),
++    queryFn: ({ signal }) => callOperation("list_available_worlds", { signal }),
++    retry: false,
++  });
++  const mutation = useResourceMutation(
++    (body, { session, signal }) =>
++      request(base + "/import-inactive", {
++        method: "POST",
++        body,
++        session,
++        signal,
++      }),
++    [["world-settings"], queryKeys.serverProperties(server)],
++  );
++  const validName =
++    /^[A-Za-z0-9_ -]{1,80}$/.test(name) &&
++    name.trim() === name &&
++    name.toLowerCase() !== data.active.toLowerCase() &&
++    !data.worlds.some(
++      (world) => world.name.toLowerCase() === name.toLowerCase(),
++    );
++
++  async function inspect() {
++    setBusy(true);
++    setError("");
++    setPreview(null);
++    try {
++      const result = await request(
++        base + "/import-preview?filename=" + encodeURIComponent(filename),
++      );
++      setPreview(result);
++    } catch (cause) {
++      setError(cause.message || "Archive preview failed.");
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  async function install() {
++    if (disabled || data.running || !online || !preview || !validName || busy)
++      return;
++    setBusy(true);
++    setError("");
++    try {
++      if (
++        !(await confirmAction(
++          "Import this archive into a new INACTIVE world folder? BSM will back up the current world first. No existing world will be replaced or selected.",
++        ))
++      )
++        return;
++      const result = await mutation.mutateAsync({
++        filename,
++        world_name: name,
++        active: data.active,
++        revision: preview.revision,
++        confirmed: true,
++      });
++      if (result.status !== "success")
++        throw new Error("Import was not confirmed.");
++      setFilename("");
++      setName("");
++      setPreview(null);
++      addToast(result.message, "success");
++      await onImported();
++    } catch (cause) {
++      setError(cause.message || "World import failed.");
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  return (
++    <>
++      <h3>World import</h3>
++      <p className="form-help-text">
++        Upload a .mcworld or Bedrock .zip archive in Content Management, then
++        preview it here. Imports create a separate inactive world; player data
++        is copied unchanged.
++      </p>
++      <button
++        type="button"
++        className="action-button secondary"
++        disabled={!online || busy}
++        onClick={() => setOpen(!open)}
++      >
++        {open ? "Close import wizard" : "Open import wizard"}
++      </button>
++      {open && (
++        <>
++          <div className="network-fields">
++            <label className="form-group">
++              <span className="form-label">World archive</span>
++              <select
++                className="form-input"
++                value={filename}
++                disabled={busy || library.isFetching}
++                onChange={(event) => {
++                  setFilename(event.target.value);
++                  setPreview(null);
++                  setError("");
++                }}
++              >
++                <option value="">Select archive</option>
++                {(library.data?.files ?? []).map((file) => (
++                  <option key={file} value={file}>
++                    {file}
++                  </option>
++                ))}
++              </select>
++            </label>
++            <button
++              type="button"
++              className="action-button secondary"
++              disabled={!filename || busy || !online}
++              onClick={inspect}
++            >
++              Preview archive
++            </button>
++            <button
++              type="button"
++              className="action-button secondary"
++              disabled={busy || !online}
++              onClick={() => library.refetch()}
++            >
++              Refresh archives
++            </button>
++          </div>
++          {library.isError && (
++            <p role="alert">Could not read content library.</p>
++          )}
++          {preview && (
++            <>
++              <dl>
++                <dt>World name</dt>
++                <dd>{preview.world_name || "Unknown"}</dd>
++                <dt>Game mode</dt>
++                <dd>{gameModes[preview.game_mode] ?? "Unknown"}</dd>
++                <dt>Difficulty</dt>
++                <dd>{difficulties[preview.difficulty] ?? "Unknown"}</dd>
++                <dt>Seed</dt>
++                <dd>{preview.seed ?? "Unknown"}</dd>
++                <dt>Expanded size</dt>
++                <dd>
++                  {(preview.expanded_size / 1048576).toFixed(2)} MiB (
++                  {preview.file_count} files)
++                </dd>
++                <dt>Pack manifests</dt>
++                <dd>
++                  {preview.behavior_packs} behavior, {preview.resource_packs}{" "}
++                  resource
++                </dd>
++                <dt>Cheats recorded</dt>
++                <dd>
++                  {preview.cheats == null
++                    ? "Unknown"
++                    : preview.cheats
++                      ? "Yes"
++                      : "No"}
++                </dd>
++                <dt>Experiment flags</dt>
++                <dd>
++                  {Object.entries(preview.experiments)
++                    .filter(([, enabled]) => enabled)
++                    .map(([key]) => key)
++                    .join(", ") || "None recorded"}
++                </dd>
++              </dl>
++              <ul>
++                {preview.warnings.map((warning) => (
++                  <li key={warning}>{warning}</li>
++                ))}
++              </ul>
++              <p>
++                Achievement eligibility cannot be guaranteed from archive
++                metadata.
++              </p>
++              <div className="network-fields">
++                <label className="form-group">
++                  <span className="form-label">Import as world folder</span>
++                  <input
++                    className="form-input"
++                    value={name}
++                    maxLength={80}
++                    disabled={busy}
++                    onChange={(event) => setName(event.target.value)}
++                  />
++                </label>
++                <button
++                  type="button"
++                  className="action-button primary"
++                  disabled={
++                    disabled || data.running || !online || busy || !validName
++                  }
++                  onClick={install}
++                >
++                  Import inactive world
++                </button>
++              </div>
++              {data.running && (
++                <p>Stop the Minecraft server before importing.</p>
++              )}
++            </>
++          )}
++          {busy && <p role="status">Processing world archive…</p>}
++          {error && (
++            <p role="alert" className="message error">
++              {error}
++            </p>
++          )}
++        </>
++      )}
++    </>
++  );
++}
+--- /dev/null
++++ b/frontend/tests/unit/pages/WorldImport.test.jsx
+@@ -0,0 +1,128 @@
++import {
++  render,
++  screen,
++  fireEvent,
++  waitFor,
++  cleanup,
++} from "@testing-library/react";
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { vi, it, expect, beforeEach, afterEach } from "vitest";
++import WorldImport from "../../../src/features/worlds/WorldImport";
++
++const mocks = vi.hoisted(() => ({
++  request: vi.fn(),
++  confirm: vi.fn(),
++  toast: vi.fn(),
++  imported: vi.fn(),
++}));
++vi.mock("../../../src/api/transport", () => ({ request: mocks.request }));
++vi.mock("../../../src/api/operations", () => ({
++  callOperation: async () => ({ files: ["example.zip"] }),
++}));
++vi.mock("../../../src/contexts/DialogContext", () => ({
++  useDialog: () => ({ confirmAction: mocks.confirm }),
++}));
++vi.mock("../../../src/contexts/ToastContext", () => ({
++  useToast: () => ({ addToast: mocks.toast }),
++}));
++vi.mock("../../../src/app/resourceQueries", () => ({
++  useResourceMutation: (fn) => ({ mutateAsync: (body) => fn(body, {}) }),
++}));
++vi.mock("../../../src/app/useOnline", () => ({ useOnline: () => true }));
++vi.mock("../../../src/contexts/AuthContext", () => ({
++  useAuth: () => ({
++    user: { username: "admin", role: "admin" },
++    sessionGeneration: 1,
++  }),
++}));
++
++const preview = {
++  revision: "a".repeat(64),
++  world_name: "Imported Example",
++  game_mode: 0,
++  difficulty: 0,
++  seed: "9223372036854775807",
++  expanded_size: 1048576,
++  file_count: 5,
++  behavior_packs: 0,
++  resource_packs: 0,
++  experiments: {},
++  warnings: ["Player associations are not verified."],
++};
++
++beforeEach(() => {
++  vi.clearAllMocks();
++  mocks.confirm.mockResolvedValue(true);
++  mocks.request.mockImplementation(async (url) =>
++    url.includes("import-preview")
++      ? preview
++      : { status: "success", message: "Imported" },
++  );
++});
++afterEach(cleanup);
++
++async function open(running = false) {
++  render(
++    <QueryClientProvider
++      client={
++        new QueryClient({ defaultOptions: { queries: { retry: false } } })
++      }
++    >
++      <WorldImport
++        server="Synthetic"
++        data={{ active: "Original", running, worlds: [{ name: "Original" }] }}
++        disabled={false}
++        onImported={mocks.imported}
++      />
++    </QueryClientProvider>,
++  );
++  fireEvent.click(screen.getByRole("button", { name: "Open import wizard" }));
++  await screen.findByRole("option", { name: "example.zip" });
++  fireEvent.change(screen.getByLabelText("World archive"), {
++    target: { value: "example.zip" },
++  });
++  fireEvent.click(screen.getByRole("button", { name: "Preview archive" }));
++  await screen.findByText("Imported Example");
++}
++
++it("previews without mutation, prevents collisions and imports only after confirmation", async () => {
++  await open();
++  expect(screen.getByText("9223372036854775807")).toBeVisible();
++  const name = screen.getByLabelText("Import as world folder");
++  fireEvent.change(name, { target: { value: "original" } });
++  const button = screen.getByRole("button", { name: "Import inactive world" });
++  expect(button).toBeDisabled();
++  fireEvent.change(name, { target: { value: "Imported" } });
++  mocks.confirm.mockResolvedValueOnce(false);
++  fireEvent.click(button);
++  await waitFor(() => expect(mocks.confirm).toHaveBeenCalled());
++  expect(mocks.request).toHaveBeenCalledTimes(1);
++  await waitFor(() => expect(button).toBeEnabled());
++  fireEvent.click(button);
++  await waitFor(() =>
++    expect(mocks.request).toHaveBeenCalledWith(
++      "/api/server/Synthetic/world/import-inactive",
++      expect.objectContaining({
++        method: "POST",
++        body: {
++          filename: "example.zip",
++          active: "Original",
++          world_name: "Imported",
++          revision: preview.revision,
++          confirmed: true,
++        },
++      }),
++    ),
++  );
++  await waitFor(() => expect(mocks.imported).toHaveBeenCalled());
++});
++
++it("allows preview but blocks importing while running", async () => {
++  await open(true);
++  fireEvent.change(screen.getByLabelText("Import as world folder"), {
++    target: { value: "Other" },
++  });
++  expect(
++    screen.getByRole("button", { name: "Import inactive world" }),
++  ).toBeDisabled();
++});

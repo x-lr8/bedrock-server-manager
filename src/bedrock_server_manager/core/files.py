@@ -22,6 +22,8 @@ def atomic_stream_file(
     target: Path,
     cancellation_event: threading.Event | None = None,
     validate: Callable[[Path], None] | None = None,
+    *,
+    replace: bool = True,
 ) -> None:
     """Finish a streamed upload before replacing any existing destination."""
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -39,7 +41,11 @@ def atomic_stream_file(
             raise InterruptedError("Upload was cancelled.")
         if validate is not None:
             validate(temporary)
-        os.replace(temporary, target)
+        if replace:
+            os.replace(temporary, target)
+        else:
+            # A hard-link publish is atomic and fails if the target exists.
+            os.link(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
 

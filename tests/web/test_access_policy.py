@@ -245,6 +245,8 @@ ROLE_BASELINE = {
     "list_server_files": ["admin"],
     "get_world_settings": ["admin"],
     "change_world_settings": ["admin"],
+    "preview_world_archive": ["admin"],
+    "import_inactive_world": ["admin"],
     "read_server_file": ["admin"],
     "save_server_file": ["admin"],
     "upload_server_file": ["admin"],

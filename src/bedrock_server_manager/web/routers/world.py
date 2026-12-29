@@ -78,6 +78,10 @@ async def post_world_install(
     """
     identity = current_user.username
     selected_filename = payload.filename
+    if selected_filename.lower().endswith(".zip"):
+        raise HTTPException(
+            400, "Import ZIP worlds with the non-overwriting World Import wizard."
+        )
     logger.info(
         "World install of '%s' for '%s' by user '%s'.",
         selected_filename,

@@ -34,7 +34,7 @@ async def list_available_worlds(
     logger.debug("Requesting list of available worlds.")
     try:
         content_dir = app_context.settings.get("paths.content")
-        worlds = await list_content_files(content_dir, "worlds", [".mcworld"])
+        worlds = await list_content_files(content_dir, "worlds", [".mcworld", ".zip"])
         return ListAvailableWorldsResponse.model_validate(
             {"status": "success", "files": worlds}
         )

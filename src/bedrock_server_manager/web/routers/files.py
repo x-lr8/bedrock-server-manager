@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, StrictBool
 from starlette.background import BackgroundTask
 
 from ...context import AppContext
-from ...core.server import file_manager, world_settings
+from ...core.server import file_manager, world_import, world_settings
 from ...models.files import (
     FileCreate,
     FileListing,
@@ -35,6 +35,7 @@ from ...utils.threads import run_in_thread
 from ..access_policy import Permission
 from ..deps import get_app_context, validate_server_exists
 from ..deps.auth import require_permissions
+from .content import resolve_content_file
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Server Files"])
@@ -409,6 +410,111 @@ async def change_world_settings(
             )
             return WorldSettingsResult(
                 active=active, backup=backup.backup_id, message=message
+            )
+    except (OSError, file_manager.FileManagerError) as error:
+        raise _error(error) from error
+
+
+class WorldImportPreview(BaseModel):
+    revision: str
+    world_name: str | None = None
+    game_mode: int | None = None
+    difficulty: int | None = None
+    seed: str | None = None
+    expanded_size: int
+    file_count: int
+    experiments: dict[str, bool]
+    cheats: bool | None = None
+    creative_history: bool | None = None
+    behavior_packs: int
+    resource_packs: int
+    warnings: list[str]
+
+
+class WorldImportRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    active: str = Field(max_length=255)
+    world_name: str = Field(min_length=1, max_length=80)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    confirmed: Literal[True]
+
+
+@router.get(
+    "/api/server/{server_name}/world/import-preview",
+    operation_id="preview_world_archive",
+    response_model=WorldImportPreview,
+)
+async def preview_world_archive(
+    response: Response,
+    filename: str = Query(..., max_length=255),
+    server=Depends(file_server),
+    app_context: AppContext = Depends(get_app_context),
+):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        archive = await resolve_content_file(app_context, "worlds", filename)
+        return WorldImportPreview(
+            **await run_in_thread(world_import.inspect_archive, archive)
+        )
+    except (OSError, file_manager.FileManagerError) as error:
+        raise _error(error) from error
+
+
+@router.post(
+    "/api/server/{server_name}/world/import-inactive",
+    operation_id="import_inactive_world",
+    response_model=WorldSettingsResult,
+)
+async def import_inactive_world(
+    payload: WorldImportRequest,
+    server=Depends(file_server),
+    app_context: AppContext = Depends(get_app_context),
+):
+    try:
+        async with server.operation_lock:
+            if await server.is_running(force_scan=True):
+                raise HTTPException(409, "Stop this Minecraft server before importing.")
+            active = await _active_world(server)
+            if active != payload.active:
+                raise HTTPException(409, "Active world changed. Refresh and review.")
+            root = server.paths.server_dir
+            name = world_settings.name_ok(payload.world_name)
+            if name.casefold() == active.casefold() or await run_in_thread(
+                world_settings.exists_name, root, name
+            ):
+                raise HTTPException(
+                    409, "A world folder with this name already exists or is active."
+                )
+            archive = await resolve_content_file(app_context, "worlds", payload.filename)
+            preview = await run_in_thread(world_import.inspect_archive, archive)
+            if preview["revision"] != payload.revision:
+                raise HTTPException(409, "Archive changed since preview.")
+            valid = await run_in_thread(world_settings.valid_world, root, active)
+            backup = await server.backups.create_snapshot(
+                mode="selected",
+                components=(
+                    ["world", "server.properties"] if valid else ["server.properties"]
+                ),
+            )
+            if (
+                await server.is_running(force_scan=True)
+                or await _active_world(server) != active
+            ):
+                raise HTTPException(
+                    409, "Server state changed during backup. Refresh and review."
+                )
+            await run_in_thread(
+                world_import.import_inactive, root, archive, name, payload.revision
+            )
+            logger.info(
+                "Inactive world imported for %s, backup %s",
+                server.server_name,
+                backup.backup_id,
+            )
+            return WorldSettingsResult(
+                active=active,
+                backup=backup.backup_id,
+                message="World imported as inactive. Select it separately when ready.",
             )
     except (OSError, file_manager.FileManagerError) as error:
         raise _error(error) from error

@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Content Management"])
 
-ALLOWED_EXTENSIONS = {".mcworld", ".mcpack", ".mcaddon"}
+ALLOWED_EXTENSIONS = {".mcworld", ".zip", ".mcpack", ".mcaddon"}
 SAFE_FILENAME_PATTERN = re.compile(r"^[A-Za-z0-9._\- ]+$")
 
 
@@ -127,16 +127,28 @@ async def upload_content_file(
         extension = Path(safe_filename).suffix.lower()
         if extension not in ALLOWED_EXTENSIONS:
             raise UserInputError(
-                "Upload must be a .mcworld, .mcpack, or .mcaddon file."
+                "Upload must be a .mcworld, .zip, .mcpack, or .mcaddon file."
             )
-        category: ContentCategory = "worlds" if extension == ".mcworld" else "addons"
+        category: ContentCategory = (
+            "worlds" if extension in {".mcworld", ".zip"} else "addons"
+        )
         content_dir_val = app_context.settings.get("paths.content")
         if not isinstance(content_dir_val, str) or not content_dir_val:
             raise DependencyUnavailableError("Content directory is not configured.")
         destination = Path(content_dir_val) / category / safe_filename
-        await run_in_thread(
-            atomic_stream_file, file.file, destination, validate=validate_upload
-        )
+        try:
+            await run_in_thread(
+                atomic_stream_file,
+                file.file,
+                destination,
+                validate=validate_upload,
+                replace=category != "worlds",
+            )
+        except FileExistsError as error:
+            raise HTTPException(
+                409,
+                "A world archive with that name already exists. Choose a new filename.",
+            ) from error
         return ContentUploadResponse(
             filename=safe_filename,
             category=category,
