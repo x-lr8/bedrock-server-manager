@@ -6,14 +6,82 @@ milestone. Extend existing services and permissions instead of creating parallel
 management systems. Develop and test on `dev` before promoting a tested release
 to `main`.
 
-| Target | Focus | Planned work |
+| Target | Focus | Planned work | Implementation |
+| --- | --- | --- | --- |
+| custom.4 (released) | Network & Ports; World settings | Fleet view, configured overlap checks, editable network properties, saved deployment port pools and hostname, declared slot allocation, full Docker mapping, and copyable connection details; follow up with verified host bindings and richer transport-specific validation. Also add a safe world selector, explicit creation, copy-and-switch rename, and backed-up experiment edits. | Core for configuration and safety; optional future network diagnostics plugin. |
+| custom.5 (in development) | World Import & recovery | Improve existing content import with validation, previews, local-player association and safe recovery of player data; pre-change backup and achievement-eligibility warnings where verifiable. | Core import, identity association and recovery; optional read-only world health reporting plugin. |
+| custom.6 | Server copying & diagnostics | Streamline existing backup-based server copy workflow, unused-port selection, and actionable startup/configuration diagnostics; avoid duplicating backup or restore engines. | Core copy and port allocation; diagnostic/advisory plugin. |
+| custom.7 | Player management | Extend global players and access/permission controls with activity summaries, safe per-player inventory/XP/position inspection and individual record recovery. No automatic modifications to live world databases. | Core identity, permissions and explicit player-record recovery; optional activity analytics plugin. |
+| custom.8 | File editor & configuration history | Build on the file manager, editor, logs and backups: validation, syntax highlighting, search, diffs, archive operations and reversible configuration changes. | Core editor, authorized writes, validation and restore; optional configuration drift/history reporting plugin. |
+| custom.9 | Server profiles & notifications | Family-friendly vanilla presets, add-on compatibility guidance, achievement-impact warnings, and optional notifications for crashes, failed backups, updates and capacity. Reuse current add-on, settings and alert mechanisms. | Core preset capabilities and safety validation; optional profile/advisory and external notification plugins. |
+
+## Core versus plugin architecture
+
+Prefer upstream-compatible plugins for optional automation, reporting, and
+integrations. Keep canonical data management and mandatory integrity,
+authorization, and backup checks in core. Do not migrate released functionality
+into plugins merely to reduce the fork diff; preserve existing settings and
+behavior unless a separately tested migration is justified.
+
+### Existing BSM extension points
+
+BSM already supplies `PluginBase`, typed scoped APIs, global and per-server
+plugin settings, before/after operation events (including cancellable hooks),
+periodic and scheduled tasks, diagnostic and WebSocket data providers, and
+declarative authenticated FastAPI routes/static assets with plugin-specific HTTP
+permissions. The Plugins UI manages installation, configuration and reload.
+See [plugin author guide](docs/source/developer/plugins/introduction.md),
+[API contracts](docs/source/plugins/plugin_apis.md),
+[event contracts](docs/source/plugins/plugin_events.md), and
+[bundled plugins](docs/source/features/default_plugins.md).
+
+The existing bundled plugins handle autostart, backup on start, update before
+start, lifecycle and world-operation notifications, and automatic reload of
+access configuration. Reuse these rather than duplicating their features.
+Existing player APIs manage BSM's known-player identities; they do not expose
+Bedrock LevelDB inventory/XP/position recovery. Existing world APIs include
+import, export and reset; use the new safe core workflow instead of invoking
+legacy replacement from a plugin. Audit exact contracts at each milestone;
+add a narrow typed core API/event only where an existing contract cannot
+support the extension safely. A custom plugin route is supported, but a
+native navigation/page integration must be verified separately.
+
+### Planned plugin candidates
+
+| Target | Proposed plugin | Scope and integration |
 | --- | --- | --- |
-| custom.4 (released) | Network & Ports; World settings | Fleet view, configured overlap checks, editable network properties, saved deployment port pools and hostname, declared slot allocation, full Docker mapping, and copyable connection details; follow up with verified host bindings and richer transport-specific validation. Also add a safe world selector, explicit creation, copy-and-switch rename, and backed-up experiment edits. |
-| custom.5 (in development) | World Import & recovery | Improve existing content import with validation, previews, local-player association and safe recovery of player data; pre-change backup and achievement-eligibility warnings where verifiable. |
-| custom.6 | Server copying & diagnostics | Streamline existing backup-based server copy workflow, unused-port selection, and actionable startup/configuration diagnostics; avoid duplicating backup or restore engines. |
-| custom.7 | Player management | Extend global players and access/permission controls with activity summaries, safe per-player inventory/XP/position inspection and individual record recovery. No automatic modifications to live world databases. |
-| custom.8 | File editor & configuration history | Build on the file manager, editor, logs and backups: validation, syntax highlighting, search, diffs, archive operations and reversible configuration changes. |
-| custom.9 | Server profiles & notifications | Family-friendly vanilla presets, add-on compatibility guidance, achievement-impact warnings, and optional notifications for crashes, failed backups, updates and capacity. Reuse current add-on, settings and alert mechanisms. |
+| custom.5 | World Health (optional) | On-demand or scheduled read-only world/backup health reports using supported core inspection APIs and diagnostic providers. Deeper integrity checks operate on a consistent offline/staged copy; remediation remains a separately confirmed core operation. Core import and association/recovery never depend on this plugin. |
+| custom.6 | Server Diagnostics | Interpret supported diagnostics, startup results and logs; report configuration/port conflicts, add-on issues and slow startup causes. Reuse diagnostic providers and lifecycle events; no automatic repair, restarts, Docker access or firewall changes. |
+| custom.7 | Player Activity | Opt-in join/leave/session summaries from supported player/lifecycle events or bounded log inspection; aggregate locally, configurable retention, no live LevelDB editing or alteration of access records. |
+| custom.8 | Configuration Audit | Optional change summaries and drift notifications using configuration events and read-only inspection. Core file editor and rollback remain authoritative; do not retain secrets or unrestricted file contents in reports. |
+| custom.9 | Server Profiles & Add-on Advisor | Optional reusable presets and compatibility advice. Preview changes and submit them through authorized core operations; required safety checks and achievement-impact indicators remain core. No automatic changes to existing worlds. |
+| custom.9 | External Notifications | Opt-in delivery of crash, failed-backup, update and capacity alerts via configurable channels. Reuse core events and diagnostics; do not duplicate existing in-game notifications or log credentials/payloads. |
+
+Verified host-port/reachability reporting from custom.4 is also a candidate for
+the Server Diagnostics plugin, subject to an explicitly configured observation
+method. The deployment port plan, conflict validation and writes remain core.
+
+### Plugin delivery rules
+
+- Start optional new plugins disabled or explicitly opt-in, with independent
+  versioning and documented configuration; do not change existing plugin
+  defaults, IDs, settings, or availability when upgrading BSM.
+- Declare the smallest capability set and enforce HTTP authentication and
+  appropriate server/account permissions independently. Plugins run as trusted
+  in-process Python code: capability declarations are not a sandbox.
+- Use scoped typed APIs, plugin-owned settings/data, bounded work and explicit
+  unload cleanup. Do not write directly to live worlds, access files, BSM's
+  database or backup storage. Do not mount a privileged Docker socket.
+- Read-only diagnostics must not perform implicit recovery. Mutating workflows
+  go through core's stopped-state checks, operation locks, explicit confirmation,
+  revision checks, verified safety backups and rollback or non-overwriting
+  staging as appropriate. These protections cannot be disabled with a plugin.
+- Test disabled/enabled behavior, authorization, failures, reload/unload and
+  compatibility with existing plugins on development data. Verify that core
+  workflows still work with the optional plugin disabled.
+- Track plugin implementation status separately from roadmap intent; the
+  candidates above are proposed, not yet implemented. Use generic examples
+  and synthetic test records, never real infrastructure or player data.
 
 ## Network & Ports — audit and development implementation
 
@@ -93,7 +161,9 @@ the existing World Settings file operations. The legacy .mcworld replacement
 endpoint remains available with a clearer UI warning.
 
 Phase 2 (player-record association) and Phase 3 (deeper world health and
-recovery) are pending. Player records are never edited in Phase 1; no achievement
+recovery) are pending. Identity mapping, safe staged edits and confirmed
+recovery belong in core; optional World Health reporting is a plugin candidate
+once the necessary read-only inspection contracts are available. Player records are never edited in Phase 1; no achievement
 flags are changed and no claim is made about eligibility or account mapping.
 
 ## Delivery and safety guidelines
