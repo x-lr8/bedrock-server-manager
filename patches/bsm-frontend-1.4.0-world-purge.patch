@@ -1,0 +1,251 @@
+diff --git a/frontend/src/features/worlds/WorldSettings.jsx b/frontend/src/features/worlds/WorldSettings.jsx
+--- a/frontend/src/features/worlds/WorldSettings.jsx
++++ b/frontend/src/features/worlds/WorldSettings.jsx
+@@ -15,7 +15,15 @@
+ import WorldImport from "./WorldImport";
+ import PlayerRecovery from "./PlayerRecovery";
+ 
+-function WorldEditor({ server, data, query, blocked, canWrite, canTrash }) {
++function WorldEditor({
++  server,
++  data,
++  query,
++  blocked,
++  canWrite,
++  canTrash,
++  canPurge,
++}) {
+   const [selection, setSelection] = useState("");
+   const [name, setName] = useState("");
+   const [flags, setFlags] = useState({});
+@@ -65,6 +73,57 @@
+       }),
+     [["world-settings"]],
+   );
++  const purgeMutation = useResourceMutation(
++    (body, { session, signal }) =>
++      request(
++        "/api/server/" + encodeURIComponent(server) + "/world/trash/purge",
++        {
++          method: "POST",
++          body,
++          session,
++          signal,
++          timeout: 0,
++        },
++      ),
++    [["world-settings"]],
++  );
++  const trash = data.trash ?? [];
++  const protectedTrash = (world) =>
++    world.purgeable === false ||
++    world.name.toLowerCase() === data.active.toLowerCase();
++  const trashSize = (worlds) =>
++    worlds.every((world) => world.size != null)
++      ? `${(worlds.reduce((sum, world) => sum + world.size, 0) / 1048576).toFixed(2)} MiB`
++      : "Unknown size";
++  async function purge(action, worlds) {
++    if (disabled || !canPurge || !worlds.length || worlds.some(protectedTrash))
++      return;
++    setBusy(true);
++    setError("");
++    try {
++      const names = worlds.map((world) => `"${world.name}"`).join(", ");
++      const message = `Permanently delete ${names} from World Trash (${trashSize(worlds)} of files)? This cannot be undone. Existing backups will remain untouched. Actual freed space depends on storage snapshots and compression. Continue?`;
++      if (!(await confirmAction(message))) return;
++      const result = await purgeMutation.mutateAsync({
++        action,
++        active: data.active,
++        entries: worlds.map(({ archive_id, name }) => ({ archive_id, name })),
++        confirmed: true,
++      });
++      if (result.status !== "success")
++        throw new Error("Permanent deletion was not confirmed.");
++      addToast(result.message, "success");
++      await query.refetch();
++    } catch (cause) {
++      setError(
++        cause.message ||
++          "Permanent deletion failed. Refresh World Trash before retrying.",
++      );
++      await query.refetch();
++    } finally {
++      setBusy(false);
++    }
++  }
+   async function moveTrash(action, world) {
+     if (disabled || !canTrash) return;
+     setBusy(true);
+@@ -192,13 +251,32 @@
+           <summary>World Trash ({data.trash.length})</summary>
+           <p className="form-help-text">
+             Removed worlds retain their files and disk space. Restore to the
+-            world list when needed. This is not a separate backup.
++            world list when needed. This is not a separate backup. Permanent
++            deletion cannot be undone. File sizes are logical; snapshots may
++            retain storage.
+           </p>
++          <div className="network-actions">
++            <button
++              type="button"
++              className="action-button danger-button"
++              disabled={
++                disabled ||
++                !canPurge ||
++                trash.some(protectedTrash) ||
++                trash.length > 1000
++              }
++              onClick={() => purge("empty", trash)}
++            >
++              <Trash2 size={17} /> Empty World Trash
++            </button>
++            <span>{trashSize(trash)} of files</span>
++          </div>
+           <div className="table-responsive-wrapper">
+             <table className="server-table network-table">
+               <thead>
+                 <tr>
+                   <th>World directory</th>
++                  <th>Size</th>
+                   <th>Actions</th>
+                 </tr>
+               </thead>
+@@ -214,20 +292,44 @@
+                     <tr key={world.archive_id}>
+                       <td>
+                         {world.name}
++                        {world.restorable === false && (
++                          <p>Incomplete world; restore unavailable.</p>
++                        )}
++                        {protectedTrash(world) && (
++                          <p>Protected from permanent deletion.</p>
++                        )}
+                         {collision && (
+                           <p>A world with this name already exists.</p>
+                         )}
+                       </td>
++                      <td>{trashSize([world])}</td>
+                       <td>
+                         <button
+                           type="button"
+                           className="icon-button"
+                           aria-label={`Restore ${world.name}`}
+                           title="Restore as inactive"
+-                          disabled={disabled || !canTrash || collision}
++                          disabled={
++                            disabled ||
++                            !canTrash ||
++                            collision ||
++                            world.restorable === false
++                          }
+                           onClick={() => moveTrash("restore", world)}
+                         >
+                           <RotateCcw size={17} />
++                        </button>
++                        <button
++                          type="button"
++                          className="icon-button danger-button"
++                          aria-label={`Permanently delete ${world.name}`}
++                          title="Permanently delete"
++                          disabled={
++                            disabled || !canPurge || protectedTrash(world)
++                          }
++                          onClick={() => purge("delete", [world])}
++                        >
++                          <Trash2 size={17} />
+                         </button>
+                       </td>
+                     </tr>
+@@ -461,6 +563,7 @@
+           blocked={blocked}
+           canWrite={can("change_world_settings", server)}
+           canTrash={can("change_world_trash", server)}
++          canPurge={can("purge_world_trash", server)}
+         />
+       )}
+     </section>
+diff --git a/frontend/tests/unit/pages/WorldSettings.test.jsx b/frontend/tests/unit/pages/WorldSettings.test.jsx
+--- a/frontend/tests/unit/pages/WorldSettings.test.jsx
++++ b/frontend/tests/unit/pages/WorldSettings.test.jsx
+@@ -205,3 +205,81 @@
+     await screen.findByRole("button", { name: "Move Second to World Trash" }),
+   ).toBeDisabled();
+ });
++it("confirms permanent deletion and sends only the chosen trash ID", async () => {
++  mocks.trash = [
++    {
++      archive_id: "a".repeat(32),
++      name: "Archived",
++      size: 1048576,
++      purgeable: true,
++    },
++    { archive_id: "b".repeat(32), name: "Original", size: 32, purgeable: true },
++  ];
++  renderPage();
++  fireEvent.click(await screen.findByText("World Trash (2)"));
++  expect(
++    screen.getByRole("button", { name: "Permanently delete Original" }),
++  ).toBeDisabled();
++  expect(
++    screen.getByRole("button", { name: "Empty World Trash" }),
++  ).toBeDisabled();
++  const button = screen.getByRole("button", {
++    name: "Permanently delete Archived",
++  });
++  mocks.confirm.mockResolvedValueOnce(false);
++  fireEvent.click(button);
++  await waitFor(() => expect(mocks.confirm).toHaveBeenCalled());
++  expect(mocks.request).not.toHaveBeenCalled();
++  await waitFor(() => expect(button).toBeEnabled());
++  fireEvent.click(button);
++  await waitFor(() =>
++    expect(mocks.request).toHaveBeenCalledWith(
++      "/api/server/Synthetic/world/trash/purge",
++      expect.objectContaining({
++        body: {
++          action: "delete",
++          active: "Original",
++          entries: [{ archive_id: "a".repeat(32), name: "Archived" }],
++          confirmed: true,
++        },
++      }),
++    ),
++  );
++});
++it("sends the exact reviewed trash contents when emptying", async () => {
++  mocks.trash = [
++    {
++      archive_id: "a".repeat(32),
++      name: "Archived",
++      size: 100,
++      purgeable: true,
++    },
++    {
++      archive_id: "b".repeat(32),
++      name: "Other",
++      size: 200,
++      purgeable: true,
++      restorable: false,
++    },
++  ];
++  renderPage();
++  fireEvent.click(await screen.findByText("World Trash (2)"));
++  expect(screen.getByRole("button", { name: "Restore Other" })).toBeDisabled();
++  fireEvent.click(screen.getByRole("button", { name: "Empty World Trash" }));
++  await waitFor(() =>
++    expect(mocks.request).toHaveBeenCalledWith(
++      "/api/server/Synthetic/world/trash/purge",
++      expect.objectContaining({
++        body: {
++          action: "empty",
++          active: "Original",
++          entries: mocks.trash.map(({ archive_id, name }) => ({
++            archive_id,
++            name,
++          })),
++          confirmed: true,
++        },
++      }),
++    ),
++  );
++});

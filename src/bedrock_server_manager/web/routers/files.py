@@ -40,7 +40,7 @@ from ...models.files import (
 from ...utils.threads import run_in_thread
 from ..access_policy import Permission
 from ..deps import get_app_context, validate_server_exists
-from ..deps.auth import require_permissions
+from ..deps.auth import get_current_user, require_permissions, require_recent_session
 from .content import resolve_content_file
 
 logger = logging.getLogger(__name__)
@@ -253,6 +253,9 @@ class WorldExperiments(BaseModel):
 class TrashedWorld(BaseModel):
     archive_id: str
     name: str
+    size: int | None = None
+    restorable: bool = True
+    purgeable: bool = True
 
 
 class WorldSettingsView(BaseModel):
@@ -727,5 +730,66 @@ async def change_world_trash(payload: WorldTrashRequest, server=Depends(file_ser
                 server.server_name,
             )
             return WorldTrashResult(message=message, entry=TrashedWorld(**entry))
+    except (OSError, file_manager.FileManagerError) as error:
+        raise _error(error) from error
+
+
+class WorldTrashEntryRef(BaseModel):
+    archive_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    name: str = Field(min_length=1, max_length=80)
+
+
+class WorldTrashPurgeRequest(BaseModel):
+    action: Literal["delete", "empty"]
+    active: str = Field(max_length=255)
+    entries: list[WorldTrashEntryRef] = Field(min_length=1, max_length=1000)
+    confirmed: Literal[True]
+
+
+class WorldTrashPurgeResult(BaseModel):
+    status: Literal["success"] = "success"
+    message: str
+    deleted: list[str]
+
+
+@router.post(
+    "/api/server/{server_name}/world/trash/purge",
+    operation_id="purge_world_trash",
+    response_model=WorldTrashPurgeResult,
+)
+async def purge_world_trash(
+    payload: WorldTrashPurgeRequest,
+    request: Request,
+    server=Depends(file_server),
+    user=Depends(get_current_user),
+    app_context: AppContext = Depends(get_app_context),
+):
+    await require_recent_session(request, user, app_context)
+    try:
+        async with server.operation_lock:
+            if await server.is_running(force_scan=True):
+                raise HTTPException(
+                    409, "Stop the Minecraft server before deleting worlds."
+                )
+            active = await _active_world(server)
+            if active != payload.active:
+                raise HTTPException(409, "Active world changed. Refresh and review.")
+            deleted = await run_in_thread(
+                world_trash.purge_worlds,
+                server.paths.server_dir,
+                [(entry.archive_id, entry.name) for entry in payload.entries],
+                active,
+                payload.action == "empty",
+                server.settings.get("paths.backups"),
+            )
+            logger.info(
+                "Permanently removed %d trash entries for %s",
+                len(deleted),
+                server.server_name,
+            )
+            return WorldTrashPurgeResult(
+                deleted=deleted,
+                message=f"Permanently deleted {len(deleted)} world(s) from World Trash. Existing backups were not changed.",
+            )
     except (OSError, file_manager.FileManagerError) as error:
         raise _error(error) from error

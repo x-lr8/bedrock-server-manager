@@ -199,9 +199,13 @@ necessary read-only inspection contracts are available.
 World Settings also supports reversible removal of inactive worlds. The trash
 icon atomically moves the entire world directory into protected on-disk World
 Trash; restore returns it as inactive without replacing any existing folder.
-No automatic purge, permanent delete, or backup retention changes are made.
-The server must be stopped; the active world is protected. Trash retains disk
-usage and is not an independent backup.
+Permanent deletion and Empty World Trash require explicit confirmation and
+recent interactive authentication. Only reviewed trash IDs can be purged;
+changed trash contents, active-world names/paths, linked or mounted files, and
+configured backup storage are rejected. The server must be stopped. No automatic
+purge or backup retention changes are made. Trash retains disk usage until
+purged and is not an independent backup. Size is logical file size, not a
+guarantee of physically reclaimed storage (snapshots, compression and clones).
 
 ## Delivery and safety guidelines
 
