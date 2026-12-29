@@ -1,0 +1,1041 @@
+diff --git a/frontend/src/App.jsx b/frontend/src/App.jsx
+index 52af726..6bda85a 100644
+--- a/frontend/src/App.jsx
++++ b/frontend/src/App.jsx
+@@ -29,6 +29,7 @@ import Register from "./pages/Register";
+ const ApplicationMonitor = lazy(() => import("./pages/ApplicationMonitor"));
+ const Monitor = lazy(() => import("./pages/Monitor"));
+ const Overview = lazy(() => import("./pages/Overview"));
++const NetworkPorts = lazy(() => import("./pages/NetworkPorts"));
+ const Scheduler = lazy(() => import("./pages/Scheduler"));
+ const Backups = lazy(() => import("./pages/Backups"));
+ const FileManager = lazy(() => import("./pages/FileManager"));
+@@ -127,6 +128,7 @@ const AppRoutes = () => {
+       >
+         <Route index element={<Overview />} />
+         <Route path="application-monitor" element={<ApplicationMonitor />} />
++        <Route path="network-ports" element={<NetworkPorts />} />
+         <Route path="monitor" element={<Monitor />} />
+         <Route path="backups" element={<Backups />} />
+         <Route path="scheduler" element={<Scheduler />} />
+diff --git a/frontend/src/components/Sidebar.jsx b/frontend/src/components/Sidebar.jsx
+index 7f28606..9873e9a 100644
+--- a/frontend/src/components/Sidebar.jsx
++++ b/frontend/src/components/Sidebar.jsx
+@@ -11,6 +11,7 @@ import { useToast } from "../contexts/ToastContext";
+ import { resolveAppAssetUrl } from "../utils/basePath";
+ import {
+   FolderOpen,
++  Network,
+   LayoutDashboard,
+   Activity,
+   Monitor,
+@@ -42,7 +43,7 @@ import "../styles/sidebar.css";
+ const Sidebar = ({ mobileOpen, setMobileOpen }) => {
+   const location = useLocation();
+   const { can, loading: accessLoading, error: accessError } = useAccess();
+-  const { logout } = useAuth();
++  const { logout, user } = useAuth();
+   const { addToast } = useToast();
+   const {
+     servers,
+@@ -87,6 +88,18 @@ const Sidebar = ({ mobileOpen, setMobileOpen }) => {
+           label: "Application Monitor",
+           icon: Activity,
+         },
++        ...(user?.role === "admin" &&
++        user.server_access !== "assigned" &&
++        can("list_servers") &&
++        can("get_properties")
++          ? [
++              {
++                path: "/network-ports",
++                label: "Network & Ports",
++                icon: Network,
++              },
++            ]
++          : []),
+         ...(can("install_server")
+           ? [
+               {
+diff --git a/frontend/src/features/network/networkPorts.js b/frontend/src/features/network/networkPorts.js
+new file mode 100644
+index 0000000..e298cb3
+--- /dev/null
++++ b/frontend/src/features/network/networkPorts.js
+@@ -0,0 +1,108 @@
++// Configured port planning only: the browser cannot inspect host sockets or NAT.
++export const NETWORK_FIELDS = [
++  "server-port",
++  "server-portv6",
++  "enable-lan-visibility",
++  "transport",
++  "server-ip",
++  "server-public-ip",
++  "server-udp-ports",
++];
++
++export function networkProperties(properties) {
++  return Object.fromEntries(
++    NETWORK_FIELDS.filter((key) => Object.hasOwn(properties, key)).map(
++      (key) => [key, String(properties[key])],
++    ),
++  );
++}
++
++export function validPort(value) {
++  return (
++    /^\d+$/.test(String(value)) && Number(value) >= 1 && Number(value) <= 65535
++  );
++}
++
++export function configuredPorts(properties) {
++  const ipv4 = properties["server-port"] ?? "19132";
++  const ipv6 = properties["server-portv6"] ?? "19133";
++  const lan = properties["enable-lan-visibility"] ?? "true";
++  if (
++    !validPort(ipv4) ||
++    !validPort(ipv6) ||
++    !["true", "false"].includes(lan.toLowerCase())
++  )
++    return null;
++  return [
++    ...new Set([
++      Number(ipv4),
++      Number(ipv6),
++      ...(lan.toLowerCase() === "true" ? [19132, 19133] : []),
++    ]),
++  ];
++}
++
++export function portConflicts(rows, serverName, properties) {
++  const ports = configuredPorts(properties);
++  if (!ports) return ["Invalid IPv4, IPv6 or LAN visibility setting."];
++  const issues = [];
++  if (
++    Number(properties["server-port"] ?? 19132) ===
++    Number(properties["server-portv6"] ?? 19133)
++  )
++    issues.push("Choose distinct IPv4 and IPv6 ports.");
++  for (const row of rows) {
++    if (row.name === serverName) continue;
++    const otherPorts = row.properties && configuredPorts(row.properties);
++    if (!otherPorts) {
++      issues.push(
++        `${row.display_name || row.name}: ports could not be verified.`,
++      );
++      continue;
++    }
++    const overlaps = ports.filter((port) => otherPorts.includes(port));
++    if (overlaps.length)
++      issues.push(
++        `${row.display_name || row.name}: potential overlap on ${overlaps.join(", ")}.`,
++      );
++  }
++  return issues;
++}
++
++export function suggestPair(rows, serverName, start = 19132) {
++  const reserved = new Set();
++  for (const row of rows) {
++    if (row.name === serverName) continue;
++    const ports = row.properties && configuredPorts(row.properties);
++    if (!ports) return null;
++    ports.forEach((port) => reserved.add(port));
++  }
++  for (let port = start; port < 65535; port += 2)
++    if (!reserved.has(port) && !reserved.has(port + 1)) return [port, port + 1];
++  return null;
++}
++
++export function changedNetworkProperties(before, after) {
++  return Object.fromEntries(
++    NETWORK_FIELDS.filter(
++      (key) => Object.hasOwn(after, key) && after[key] !== before[key],
++    ).map((key) => [key, after[key]]),
++  );
++}
++
++export function composeMapping(properties, host4, host6) {
++  const ipv4 = properties["server-port"] ?? "19132";
++  const ipv6 = properties["server-portv6"] ?? "19133";
++  if (
++    ![ipv4, ipv6, host4, host6].every(validPort) ||
++    Number(host4) === Number(host6) ||
++    Number(ipv4) === Number(ipv6)
++  )
++    return null;
++  return [
++    "ports:",
++    `  - "${Number(host4)}:${Number(ipv4)}/tcp"`,
++    `  - "${Number(host4)}:${Number(ipv4)}/udp"`,
++    `  - "${Number(host6)}:${Number(ipv6)}/udp"`,
++  ].join("\n");
++}
+diff --git a/frontend/src/pages/NetworkPorts.css b/frontend/src/pages/NetworkPorts.css
+new file mode 100644
+index 0000000..af062df
+--- /dev/null
++++ b/frontend/src/pages/NetworkPorts.css
+@@ -0,0 +1,45 @@
++.network-page {
++  display: grid;
++  gap: 1.25rem;
++}
++.network-heading {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: 1rem;
++}
++.network-panel {
++  border: 1px solid var(--border-color);
++  border-radius: 10px;
++  padding: 1.25rem;
++}
++.network-fields {
++  display: grid;
++  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
++  gap: 1rem;
++}
++.network-fields .form-group {
++  min-width: 0;
++  margin: 0;
++}
++.network-fields input,
++.network-fields select {
++  width: 100%;
++  box-sizing: border-box;
++}
++.network-actions {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 0.75rem;
++  margin: 1rem 0;
++}
++.network-table td {
++  vertical-align: top;
++}
++.network-mapping {
++  width: 100%;
++  box-sizing: border-box;
++  font-family: monospace;
++  resize: vertical;
++}
+diff --git a/frontend/src/pages/NetworkPorts.jsx b/frontend/src/pages/NetworkPorts.jsx
+new file mode 100644
+index 0000000..9f4666e
+--- /dev/null
++++ b/frontend/src/pages/NetworkPorts.jsx
+@@ -0,0 +1,524 @@
++import { useMemo, useState } from "react";
++import { useQuery } from "@tanstack/react-query";
++import { callOperation } from "../api/operations";
++import { useAccess } from "../app/useAccess";
++import { getPreferenceIdentity } from "../app/backendIdentity";
++import { useResourceMutation } from "../app/resourceQueries";
++import { queryKeys } from "../app/queryKeys";
++import { useEditableDraft } from "../app/useEditableDraft";
++import { draftRegistry } from "../app/draftRegistry";
++import { useOnline } from "../app/useOnline";
++import { useAuth } from "../contexts/AuthContext";
++import { useDialog } from "../contexts/DialogContext";
++import { useToast } from "../contexts/ToastContext";
++import QueryStatus from "../components/QueryStatus";
++import DraftConflictNotice from "../components/DraftConflictNotice";
++import {
++  changedNetworkProperties,
++  composeMapping,
++  networkProperties,
++  portConflicts,
++  suggestPair,
++} from "../features/network/networkPorts";
++import "./NetworkPorts.css";
++
++const EMPTY = {};
++const FLEET_KEY = ["network-port-fleet"];
++
++// Only store network fields; never cache unrelated property values here.
++async function readFleet(options) {
++  const result = await callOperation("list_servers", options);
++  if (result?.status !== "success" || !Array.isArray(result.servers))
++    throw new Error("Could not read the managed server list.");
++  const rows = [];
++  for (let offset = 0; offset < result.servers.length; offset += 4) {
++    const batch = result.servers.slice(offset, offset + 4);
++    rows.push(
++      ...(await Promise.all(
++        batch.map(async (server) => {
++          const { name, display_name, status } = server;
++          try {
++            const response = await callOperation("get_properties", {
++              path: { server_name: name },
++              ...options,
++            });
++            if (
++              response?.status !== "success" ||
++              !response.properties ||
++              typeof response.properties !== "object" ||
++              Array.isArray(response.properties)
++            )
++              throw new Error("Invalid properties response.");
++            return {
++              name,
++              display_name,
++              status,
++              properties: networkProperties(response.properties),
++            };
++          } catch (error) {
++            if (options.signal?.aborted) throw error;
++            return { name, display_name, status, properties: null };
++          }
++        }),
++      )),
++    );
++  }
++  return rows;
++}
++
++function NetworkEditor({ row, rows, query, canWrite }) {
++  const { confirmAction } = useDialog();
++  const { addToast } = useToast();
++  const online = useOnline();
++  const draft = useEditableDraft(
++    `network-ports:${row.name}`,
++    row.properties ?? undefined,
++    EMPTY,
++  );
++  const properties = draft.value;
++  const [host4, setHost4] = useState("");
++  const [host6, setHost6] = useState("");
++  const [hostname, setHostname] = useState("");
++  const [saving, setSaving] = useState(false);
++  const [error, setError] = useState("");
++  const stopped = ["stopped", "installed", "updated"].includes(
++    row.status.toLowerCase(),
++  );
++  const disabled =
++    !canWrite ||
++    !online ||
++    !stopped ||
++    saving ||
++    !row.properties ||
++    query.isError ||
++    query.isFetching;
++  const issues = portConflicts(rows, row.name, properties);
++  const pair = suggestPair(rows, row.name);
++  const effectiveHost4 = host4 || properties["server-port"] || "19132";
++  const effectiveHost6 = host6 || properties["server-portv6"] || "19133";
++  const mapping = row.properties
++    ? composeMapping(properties, effectiveHost4, effectiveHost6)
++    : null;
++  const set = (key, value) =>
++    draft.setValue((previous) => ({ ...previous, [key]: value }));
++
++  const mutation = useResourceMutation(
++    async ({ baseline, submitted }, { session, signal, assertCurrent }) => {
++      const latest = await readFleet({ session, signal });
++      assertCurrent();
++      const target = latest.find((item) => item.name === row.name);
++      if (
++        !target?.properties ||
++        !["stopped", "installed", "updated"].includes(
++          target.status.toLowerCase(),
++        )
++      )
++        throw new Error(
++          "The server must be stopped before saving network settings.",
++        );
++      if (JSON.stringify(target.properties) !== JSON.stringify(baseline))
++        throw new Error(
++          "Network settings changed since loading. Refresh and reapply your changes.",
++        );
++      const conflicts = portConflicts(latest, row.name, submitted);
++      if (conflicts.length) throw new Error(conflicts.join(" "));
++      await callOperation("set_properties", {
++        path: { server_name: row.name },
++        body: { properties: changedNetworkProperties(baseline, submitted) },
++        session,
++        signal,
++      });
++    },
++    [
++      FLEET_KEY,
++      queryKeys.serverProperties(row.name),
++      queryKeys.serverRawProperties(row.name),
++    ],
++  );
++  const save = async (event) => {
++    event.preventDefault();
++    if (disabled || draft.conflicted || !draft.dirty || issues.length || saving)
++      return;
++    setSaving(true);
++    setError("");
++    try {
++      if (
++        !(await confirmAction(
++          `Save network properties for ${row.display_name || row.name}? No restart is requested. Review Docker, NAT and any NetherNet UDP mappings before starting.`,
++        ))
++      )
++        return;
++      await mutation.mutateAsync({
++        baseline: JSON.parse(draft.savedSnapshot),
++        submitted: properties,
++      });
++      draft.markSaved(properties);
++      addToast(
++        "Network properties saved. Review mappings before starting.",
++        "success",
++      );
++    } catch (cause) {
++      setError(cause.message || "Could not save network settings.");
++      await query.refetch();
++    } finally {
++      setSaving(false);
++    }
++  };
++  const portInput = (key, label, fallback) => (
++    <label className="form-group">
++      <span className="form-label">{label}</span>
++      <input
++        className="form-input"
++        inputMode="numeric"
++        value={properties[key] ?? fallback}
++        onChange={(event) => set(key, event.target.value)}
++        disabled={disabled}
++      />
++      {!Object.hasOwn(properties, key) && (
++        <small>Assumed default; not configured.</small>
++      )}
++    </label>
++  );
++  return (
++    <section className="network-panel">
++      <h2>Configure {row.display_name || row.name}</h2>
++      {!stopped && (
++        <p role="status">
++          Stop this server before changing network properties.
++        </p>
++      )}
++      {!canWrite && <p role="status">Read-only access.</p>}
++      {!row.properties && <p role="alert">Network properties unavailable.</p>}
++      <DraftConflictNotice draft={draft} />
++      <form onSubmit={save}>
++        <div className="network-fields">
++          {portInput("server-port", "IPv4 server port", "19132")}
++          {portInput("server-portv6", "IPv6 server port", "19133")}
++          <label className="form-group">
++            <span className="form-label">LAN visibility</span>
++            <select
++              className="form-input"
++              value={properties["enable-lan-visibility"] ?? ""}
++              disabled={disabled}
++              onChange={(event) =>
++                set("enable-lan-visibility", event.target.value)
++              }
++            >
++              <option value="" disabled>
++                Not configured (assume enabled)
++              </option>
++              <option value="true">Enabled</option>
++              <option value="false">Disabled</option>
++            </select>
++          </label>
++          <label className="form-group">
++            <span className="form-label">Transport</span>
++            <select
++              className="form-input"
++              value={properties.transport ?? ""}
++              disabled={disabled}
++              onChange={(event) => set("transport", event.target.value)}
++            >
++              <option value="" disabled>
++                Not configured
++              </option>
++              <option value="raknet">RakNet</option>
++              <option value="nethernet">NetherNet</option>
++              {properties.transport &&
++                !["raknet", "nethernet"].includes(properties.transport) && (
++                  <option value={properties.transport}>
++                    {properties.transport}
++                  </option>
++                )}
++            </select>
++          </label>
++          {[
++            ["server-ip", "Bind IP (server-ip)"],
++            ["server-public-ip", "Public IP (server-public-ip)"],
++            ["server-udp-ports", "UDP mapping (server-udp-ports)"],
++          ].map(([key, label]) => (
++            <label className="form-group" key={key}>
++              <span className="form-label">{label}</span>
++              <input
++                className="form-input"
++                disabled={disabled}
++                value={properties[key] ?? ""}
++                placeholder="Not configured"
++                onChange={(event) => set(key, event.target.value)}
++              />
++            </label>
++          ))}
++        </div>
++        <p className="form-help-text">
++          UDP mapping is preserved as entered; custom NetherNet syntax is not
++          interpreted. LAN visibility may reserve the default ports even with
++          custom ports.
++        </p>
++        {issues.length > 0 && (
++          <ul className="message warning">
++            {issues.map((issue) => (
++              <li key={issue}>{issue}</li>
++            ))}
++          </ul>
++        )}
++        {error && (
++          <p role="alert" className="message error">
++            {error}
++          </p>
++        )}
++        <div className="network-actions">
++          <button
++            type="button"
++            className="action-button secondary"
++            disabled={disabled || !pair}
++            onClick={() =>
++              draft.setValue((previous) => ({
++                ...previous,
++                "server-port": String(pair[0]),
++                "server-portv6": String(pair[1]),
++                "enable-lan-visibility": "false",
++              }))
++            }
++          >
++            {pair
++              ? `Suggest ${pair.join(" / ")} (LAN off)`
++              : "No verified free pair"}
++          </button>
++          <button
++            type="button"
++            className="action-button secondary"
++            disabled={saving}
++            onClick={() =>
++              draft.refresh(async () => {
++                const result = await query.refetch();
++                return {
++                  ...result,
++                  data:
++                    result.data?.find((item) => item.name === row.name)
++                      ?.properties ?? EMPTY,
++                };
++              })
++            }
++          >
++            Refresh
++          </button>
++          <button
++            type="submit"
++            className="action-button primary"
++            disabled={
++              disabled || !draft.dirty || draft.conflicted || issues.length > 0
++            }
++          >
++            {saving ? "Saving…" : "Save network settings"}
++          </button>
++        </div>
++      </form>
++      <h3>Docker and connection plan</h3>
++      <p className="form-help-text">
++        Preview only. Enter external host ports if they differ from the
++        container ports. Port availability, firewall/NAT, and actual
++        reachability are not checked.
++      </p>
++      <div className="network-fields">
++        <label className="form-group">
++          <span className="form-label">Host IPv4 port</span>
++          <input
++            className="form-input"
++            inputMode="numeric"
++            value={host4}
++            placeholder={effectiveHost4}
++            onChange={(event) => setHost4(event.target.value)}
++          />
++        </label>
++        <label className="form-group">
++          <span className="form-label">Host IPv6 port</span>
++          <input
++            className="form-input"
++            inputMode="numeric"
++            value={host6}
++            placeholder={effectiveHost6}
++            onChange={(event) => setHost6(event.target.value)}
++          />
++        </label>
++        <label className="form-group">
++          <span className="form-label">Connection hostname (optional)</span>
++          <input
++            className="form-input"
++            value={hostname}
++            placeholder="games.example.com"
++            onChange={(event) => setHostname(event.target.value)}
++          />
++        </label>
++      </div>
++      {!row.properties ? (
++        <p>Load the server properties to generate a mapping.</p>
++      ) : mapping ? (
++        <>
++          <textarea
++            className="form-input network-mapping"
++            aria-label="Docker Compose port mappings"
++            readOnly
++            rows={4}
++            value={mapping}
++            onFocus={(event) => event.target.select()}
++          />
++          {hostname.trim() && (
++            <p>
++              Client connection:{" "}
++              <strong>
++                {hostname.trim()}:{effectiveHost4}
++              </strong>
++            </p>
++          )}
++          <p className="form-help-text">
++            For a typical Docker bridge deployment, publish the shown host ports
++            and configure matching router forwarding for remote players if
++            needed. Do not expose the BSM web interface. Review existing
++            bindings before applying.
++          </p>
++        </>
++      ) : (
++        <p role="alert">
++          Enter two different valid host ports and server ports (1–65535).
++        </p>
++      )}
++    </section>
++  );
++}
++
++export default function NetworkPorts() {
++  const { user, sessionGeneration } = useAuth();
++  const { can, loading } = useAccess();
++  const { confirmAction } = useDialog();
++  const identity = getPreferenceIdentity(user);
++  const allowed =
++    user?.role === "admin" &&
++    user.server_access !== "assigned" &&
++    can("list_servers") &&
++    can("get_properties");
++  const query = useQuery({
++    queryKey: [...FLEET_KEY, { identity, generation: sessionGeneration ?? 0 }],
++    enabled: Boolean(allowed && identity),
++    queryFn: ({ signal }) => readFleet({ signal }),
++    retry: false,
++  });
++  const [selection, setSelection] = useState(null);
++  const rows = useMemo(() => query.data ?? [], [query.data]);
++  const row = rows.find((item) => item.name === selection) ?? rows[0];
++  const select = async (name) => {
++    if (name === row?.name) return;
++    if (
++      draftRegistry.dirty() &&
++      !(await confirmAction(
++        "Switch network editor? Unsaved edits to the current server will be discarded.",
++      ))
++    )
++      return;
++    setSelection(name);
++  };
++  if (loading) return <p role="status">Loading permissions…</p>;
++  if (!allowed)
++    return (
++      <div className="container">
++        <h1>Network &amp; Ports</h1>
++        <p role="alert">
++          Fleet-wide administrator access is required to review all registered
++          servers.
++        </p>
++      </div>
++    );
++  return (
++    <div className="container network-page">
++      <div className="network-heading">
++        <div>
++          <h1>Network &amp; Ports</h1>
++        </div>
++        <button
++          className="action-button secondary"
++          disabled={query.isFetching}
++          onClick={() => query.refetch()}
++        >
++          Refresh fleet
++        </button>
++      </div>
++      <QueryStatus query={query} />
++      <p className="form-help-text">
++        Overlaps are based on saved server properties, including stopped
++        servers. Host sockets and firewall rules are not inspected.
++      </p>
++      {query.isPending ? (
++        <p role="status">Loading network properties…</p>
++      ) : (
++        <>
++          {rows.length === 0 ? (
++            <p>No managed servers found.</p>
++          ) : (
++            <div className="table-responsive-wrapper">
++              <table className="server-table network-table">
++                <thead>
++                  <tr>
++                    <th>Server</th>
++                    <th>Status</th>
++                    <th>IPv4</th>
++                    <th>IPv6</th>
++                    <th>LAN</th>
++                    <th>Transport</th>
++                    <th>Review</th>
++                  </tr>
++                </thead>
++                <tbody>
++                  {rows.map((item) => {
++                    const p = item.properties;
++                    const issues = p
++                      ? portConflicts(rows, item.name, p)
++                      : ["Properties unavailable"];
++                    return (
++                      <tr key={item.name}>
++                        <td>
++                          <button
++                            className="action-button secondary"
++                            onClick={() => select(item.name)}
++                            aria-pressed={row?.name === item.name}
++                          >
++                            {item.display_name || item.name}
++                          </button>
++                        </td>
++                        <td>{item.status}</td>
++                        <td>
++                          {p ? (p["server-port"] ?? "19132 (default)") : "—"}
++                        </td>
++                        <td>
++                          {p ? (p["server-portv6"] ?? "19133 (default)") : "—"}
++                        </td>
++                        <td>
++                          {p
++                            ? (p["enable-lan-visibility"] ?? "Assumed on")
++                            : "—"}
++                        </td>
++                        <td>{p?.transport ?? "—"}</td>
++                        <td>
++                          {issues.length
++                            ? issues.join(" ")
++                            : "No configured overlap"}
++                        </td>
++                      </tr>
++                    );
++                  })}
++                </tbody>
++              </table>
++            </div>
++          )}
++          {row && (
++            <NetworkEditor
++              key={`${identity}:${row.name}`}
++              row={row}
++              rows={rows}
++              query={query}
++              canWrite={can("set_properties", row.name)}
++            />
++          )}
++        </>
++      )}
++    </div>
++  );
++}
+diff --git a/frontend/src/utils/navigation.js b/frontend/src/utils/navigation.js
+index 8bcaa48..2e524ec 100644
+--- a/frontend/src/utils/navigation.js
++++ b/frontend/src/utils/navigation.js
+@@ -5,6 +5,11 @@ export const PAGE_INFO = {
+     "Application Monitor",
+     "Monitor application health, performance and diagnostics.",
+   ],
++  "/network-ports": [
++    "Fleet",
++    "Network & Ports",
++    "Review and plan networking for all registered servers.",
++  ],
+   "/monitor": [
+     "Selected Server",
+     "Monitor",
+diff --git a/frontend/tests/unit/pages/NetworkPorts.test.jsx b/frontend/tests/unit/pages/NetworkPorts.test.jsx
+new file mode 100644
+index 0000000..fef37ab
+--- /dev/null
++++ b/frontend/tests/unit/pages/NetworkPorts.test.jsx
+@@ -0,0 +1,264 @@
++import {
++  render,
++  screen,
++  fireEvent,
++  waitFor,
++  cleanup,
++} from "@testing-library/react";
++import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { vi, it, expect, beforeEach, afterEach } from "vitest";
++import NetworkPorts from "../../../src/pages/NetworkPorts";
++import {
++  configuredPorts,
++  portConflicts,
++  suggestPair,
++  composeMapping,
++  changedNetworkProperties,
++  networkProperties,
++} from "../../../src/features/network/networkPorts";
++
++const mocks = vi.hoisted(() => ({
++  operation: vi.fn(),
++  confirm: vi.fn(),
++  toast: vi.fn(),
++  role: "admin",
++  write: true,
++  status: "stopped",
++  failRead: false,
++  changeOnRead: false,
++}));
++vi.mock("../../../src/api/operations", () => ({
++  callOperation: mocks.operation,
++}));
++vi.mock("../../../src/contexts/AuthContext", () => ({
++  useAuth: () => ({
++    user: { username: "admin", role: mocks.role, server_access: "all" },
++    sessionGeneration: 1,
++  }),
++}));
++vi.mock("../../../src/app/useAccess", () => ({
++  useAccess: () => ({ can: (id) => id !== "set_properties" || mocks.write }),
++}));
++vi.mock("../../../src/contexts/DialogContext", () => ({
++  useDialog: () => ({ confirmAction: mocks.confirm }),
++}));
++vi.mock("../../../src/contexts/ToastContext", () => ({
++  useToast: () => ({ addToast: mocks.toast }),
++}));
++
++const defaults = {
++  "server-port": "19132",
++  "server-portv6": "19133",
++  "enable-lan-visibility": "false",
++  transport: "nethernet",
++  "server-udp-ports": "19132:19132",
++};
++const other = {
++  "server-port": "19132",
++  "server-portv6": "19133",
++  "enable-lan-visibility": "false",
++};
++const renderPage = () =>
++  render(
++    <QueryClientProvider
++      client={
++        new QueryClient({ defaultOptions: { queries: { retry: false } } })
++      }
++    >
++      <NetworkPorts />
++    </QueryClientProvider>,
++  );
++beforeEach(() => {
++  vi.clearAllMocks();
++  Object.assign(mocks, {
++    role: "admin",
++    write: true,
++    status: "stopped",
++    failRead: false,
++    changeOnRead: false,
++  });
++  mocks.confirm.mockResolvedValue(true);
++  let saved = { ...defaults };
++  mocks.operation.mockImplementation(async (id, options) => {
++    if (id === "list_servers")
++      return {
++        status: "success",
++        servers: [
++          { name: "Alpha", display_name: "Example One", status: mocks.status },
++          { name: "Beta", display_name: "Example Two", status: "running" },
++        ],
++      };
++    if (id === "get_properties") {
++      if (options.path.server_name === "Beta" && mocks.failRead)
++        throw Error("Unavailable");
++      return {
++        status: "success",
++        properties:
++          options.path.server_name === "Alpha"
++            ? {
++                ...saved,
++                ...(mocks.changeOnRead ? { transport: "raknet" } : {}),
++                gamemode: "creative",
++              }
++            : other,
++      };
++    }
++    if (id === "set_properties") {
++      saved = { ...saved, ...options.body.properties };
++      return { status: "success" };
++    }
++    throw Error("Unexpected operation");
++  });
++});
++afterEach(cleanup);
++
++it("finds configured overlaps including default LAN reservations and validates ports", () => {
++  expect(configuredPorts({})).toEqual([19132, 19133]);
++  expect(configuredPorts({ "server-port": "65536" })).toBeNull();
++  const rows = [
++    {
++      name: "Beta",
++      properties: {
++        "server-port": "19136",
++        "server-portv6": "19137",
++        "enable-lan-visibility": "true",
++      },
++    },
++  ];
++  expect(portConflicts(rows, "Alpha", defaults)[0]).toContain("19132, 19133");
++  expect(suggestPair(rows, "Alpha")).toEqual([19134, 19135]);
++  expect(suggestPair([{ name: "Beta", properties: null }], "Alpha")).toBeNull();
++  expect(
++    portConflicts([], "Alpha", { "server-port": "20", "server-portv6": "20" }),
++  ).toHaveLength(1);
++});
++it("generates explicit host/container mappings and only returns changed network fields", () => {
++  expect(composeMapping(defaults, "19232", "19233")).toBe(
++    'ports:\n  - "19232:19132/tcp"\n  - "19232:19132/udp"\n  - "19233:19133/udp"',
++  );
++  expect(composeMapping(defaults, "19232", "19232")).toBeNull();
++  expect(networkProperties({ ...defaults, gamemode: "creative" })).toEqual(
++    defaults,
++  );
++  expect(
++    changedNetworkProperties(defaults, {
++      ...defaults,
++      "server-port": "19134",
++      gamemode: "survival",
++    }),
++  ).toEqual({ "server-port": "19134" });
++});
++it("lists display names, suggests nonoverlapping ports, and saves only changed properties to the original ID", async () => {
++  renderPage();
++  const suggest = await screen.findByRole("button", {
++    name: "Suggest 19134 / 19135 (LAN off)",
++  });
++  expect(
++    screen.getByRole("button", { name: "Example Two" }),
++  ).toBeInTheDocument();
++  expect(
++    screen.getByRole("button", { name: "Save network settings" }),
++  ).toBeDisabled();
++  fireEvent.click(suggest);
++  expect(screen.getByLabelText("IPv4 server port")).toHaveValue("19134");
++  expect(screen.getByLabelText("UDP mapping (server-udp-ports)")).toHaveValue(
++    "19132:19132",
++  );
++  fireEvent.click(
++    screen.getByRole("button", { name: "Save network settings" }),
++  );
++  await waitFor(() =>
++    expect(mocks.operation).toHaveBeenCalledWith(
++      "set_properties",
++      expect.objectContaining({
++        path: { server_name: "Alpha" },
++        body: {
++          properties: { "server-port": "19134", "server-portv6": "19135" },
++        },
++      }),
++    ),
++  );
++  await waitFor(() =>
++    expect(mocks.toast).toHaveBeenCalledWith(
++      expect.stringContaining("saved"),
++      "success",
++    ),
++  );
++});
++it("refuses to save a running server", async () => {
++  mocks.status = "running";
++  renderPage();
++  expect(
++    await screen.findByRole("button", {
++      name: "Suggest 19134 / 19135 (LAN off)",
++    }),
++  ).toBeDisabled();
++  expect(screen.getByLabelText("IPv4 server port")).toBeDisabled();
++  expect(
++    screen.getByRole("button", { name: "Save network settings" }),
++  ).toBeDisabled();
++});
++it("blocks save when another server cannot be inspected", async () => {
++  mocks.failRead = true;
++  renderPage();
++  expect(
++    await screen.findByRole("button", { name: "No verified free pair" }),
++  ).toBeDisabled();
++  expect(
++    screen.getByRole("button", { name: "Save network settings" }),
++  ).toBeDisabled();
++});
++it("rereads settings before saving and refuses a stale draft", async () => {
++  renderPage();
++  fireEvent.click(
++    await screen.findByRole("button", {
++      name: "Suggest 19134 / 19135 (LAN off)",
++    }),
++  );
++  mocks.changeOnRead = true;
++  fireEvent.click(
++    screen.getByRole("button", { name: "Save network settings" }),
++  );
++  await screen.findByText(
++    "Network settings changed since loading. Refresh and reapply your changes.",
++  );
++  expect(
++    mocks.operation.mock.calls.some(([id]) => id === "set_properties"),
++  ).toBe(false);
++});
++it("rejects non-admin direct navigation without loading data", () => {
++  mocks.role = "user";
++  renderPage();
++  expect(screen.getByRole("alert")).toHaveTextContent(
++    "administrator access is required",
++  );
++  expect(mocks.operation).not.toHaveBeenCalled();
++});
++
++it("allows only read-only viewing when property write permission is missing", async () => {
++  mocks.write = false;
++  renderPage();
++  await screen.findByText("Read-only access.");
++  expect(screen.getByLabelText("IPv4 server port")).toBeDisabled();
++  expect(
++    screen.getByRole("button", { name: "Save network settings" }),
++  ).toBeDisabled();
++});
++it("does not write if the server starts after the initial read", async () => {
++  renderPage();
++  fireEvent.click(
++    await screen.findByRole("button", {
++      name: "Suggest 19134 / 19135 (LAN off)",
++    }),
++  );
++  mocks.status = "running";
++  fireEvent.click(
++    screen.getByRole("button", { name: "Save network settings" }),
++  );
++  await screen.findByText(
++    "The server must be stopped before saving network settings.",
++  );
++  expect(
++    mocks.operation.mock.calls.some(([id]) => id === "set_properties"),
++  ).toBe(false);
++});

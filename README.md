@@ -98,6 +98,25 @@ ports are unchanged; no game server restart or database migration is needed.
 Existing instance IDs remain visible in the rename dialog and operational
 references.
 
+### Network & Ports (development)
+
+Open **Fleet → Network & Ports** with fleet-wide administrator access to review
+configured IPv4 and IPv6 ports, LAN visibility, transport, and potential overlaps
+across managed servers (including stopped instances). Choose a stopped server,
+suggest an unused configured port pair, review changes, and save through the
+existing properties API. No server restart is requested. The page re-reads the
+fleet before saving and blocks writes when a conflict, stale draft, or unreadable
+server prevents validation.
+
+A planning-only Docker Compose preview separates host ports from container ports,
+with an optional connection hostname. The preview is not applied or persisted.
+This first version does not inspect real sockets, Docker bindings, router NAT,
+firewalls, or external connectivity. Review custom NetherNet UDP mappings manually;
+they are shown and editable, but not interpreted or automatically rewritten.
+
+See the [fork product roadmap](ROADMAP.md) for planned enhancements and the
+upstream capabilities that should be reused.
+
 ## Fork deployment and release workflow
 
 Custom Docker release tags (`vX.Y.Z-custom.N`) are intentionally excluded from
