@@ -243,6 +243,8 @@ ROLE_BASELINE = {
     "get_properties": ["moderator", "admin"],
     "get_raw_properties": ["moderator", "admin"],
     "list_server_files": ["admin"],
+    "get_world_settings": ["admin"],
+    "change_world_settings": ["admin"],
     "read_server_file": ["admin"],
     "save_server_file": ["admin"],
     "upload_server_file": ["admin"],
