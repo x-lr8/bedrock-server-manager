@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, StrictBool
 from starlette.background import BackgroundTask
 
 from ...context import AppContext
-from ...core.server import file_manager, world_import, world_settings
+from ...core.server import file_manager, player_recovery, world_import, world_settings
 from ...models.files import (
     FileCreate,
     FileListing,
@@ -517,6 +517,143 @@ async def import_inactive_world(
                 active=active,
                 backup=backup.backup_id,
                 message="World imported as inactive. Select it separately when ready.",
+            )
+    except (OSError, file_manager.FileManagerError) as error:
+        raise _error(error) from error
+
+
+class RecoveryItem(BaseModel):
+    name: str
+    count: int
+
+
+class RecoveryRecord(BaseModel):
+    key: str
+    kind: Literal["local", "server"]
+    accounts: list[str]
+    supported: bool
+    level: int | None = None
+    progress: float | None = None
+    position: list[float] | None = None
+    dimension: int | None = None
+    health: float | None = None
+    inventory: list[RecoveryItem] = Field(default_factory=list)
+    armor: list[RecoveryItem] = Field(default_factory=list)
+    ender_chest: list[RecoveryItem] = Field(default_factory=list)
+
+
+class PlayerRecoveryPreview(BaseModel):
+    active: str
+    revision: str
+    records: list[RecoveryRecord]
+
+
+class PlayerRecoveryRequest(BaseModel):
+    active: str = Field(min_length=1, max_length=80)
+    destination: str = Field(min_length=1, max_length=80)
+    target: str = Field(min_length=1, max_length=128)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    confirmed: Literal[True]
+
+
+@router.get(
+    "/api/server/{server_name}/world/player-recovery",
+    operation_id="preview_player_recovery",
+    response_model=PlayerRecoveryPreview,
+)
+async def preview_player_recovery(response: Response, server=Depends(file_server)):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        async with server.operation_lock:
+            if await server.is_running(force_scan=True):
+                raise HTTPException(
+                    409, "Stop the Minecraft server before inspecting players."
+                )
+            active = await _active_world(server)
+            result = await run_in_thread(
+                player_recovery.inspect, server.paths.server_dir, active
+            )
+            if (
+                await server.is_running(force_scan=True)
+                or await _active_world(server) != active
+            ):
+                raise HTTPException(409, "Server state changed. Inspect again.")
+            return PlayerRecoveryPreview(active=active, **result)
+    except (OSError, file_manager.FileManagerError) as error:
+        raise _error(error) from error
+
+
+@router.post(
+    "/api/server/{server_name}/world/player-recovery",
+    operation_id="recover_player_copy",
+    response_model=WorldSettingsResult,
+)
+async def recover_player_copy(
+    payload: PlayerRecoveryRequest, server=Depends(file_server)
+):
+    try:
+        async with server.operation_lock:
+            if await server.is_running(force_scan=True):
+                raise HTTPException(409, "Stop the Minecraft server before recovery.")
+            active = await _active_world(server)
+            if active != payload.active:
+                raise HTTPException(409, "Active world changed. Inspect again.")
+            root = server.paths.server_dir
+            name = world_settings.name_ok(payload.destination)
+            if name.casefold() == active.casefold() or await run_in_thread(
+                world_settings.exists_name, root, name
+            ):
+                raise HTTPException(
+                    409, "A world folder with this name already exists."
+                )
+            preview = await run_in_thread(player_recovery.inspect, root, active)
+            if preview["revision"] != payload.revision:
+                raise HTTPException(409, "World changed since preview. Inspect again.")
+            records = {record["key"]: record for record in preview["records"]}
+            local = records.get("~local_player")
+            target = records.get(payload.target)
+            if (
+                not local
+                or not local["supported"]
+                or not target
+                or target["kind"] != "server"
+                or not target["supported"]
+                or not target["accounts"]
+            ):
+                raise HTTPException(
+                    409,
+                    "Choose a supported linked server player and a valid local player.",
+                )
+            backup = await server.backups.create_snapshot(
+                mode="selected", components=["world", "server.properties"]
+            )
+            verified = await server.backups.verify_snapshot(backup.backup_id)
+            if verified.status != "verified":
+                raise HTTPException(409, "Safety backup could not be verified.")
+            if (
+                await server.is_running(force_scan=True)
+                or await _active_world(server) != active
+            ):
+                raise HTTPException(
+                    409, "Server state changed during backup. Inspect again."
+                )
+            await run_in_thread(
+                player_recovery.recover,
+                root,
+                active,
+                name,
+                payload.target,
+                payload.revision,
+            )
+            logger.info(
+                "Player recovery copy created for %s, backup %s",
+                server.server_name,
+                backup.backup_id,
+            )
+            return WorldSettingsResult(
+                active=active,
+                backup=backup.backup_id,
+                message="Recovery copy created as inactive. Select it separately to test the recovered player.",
             )
     except (OSError, file_manager.FileManagerError) as error:
         raise _error(error) from error

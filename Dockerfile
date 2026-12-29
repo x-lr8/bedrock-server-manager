@@ -14,6 +14,7 @@ COPY patches/bsm-frontend-1.4.0-network-ports.patch /tmp/network-ports.patch
 COPY patches/bsm-frontend-1.4.0-network-port-pools.patch /tmp/network-port-pools.patch
 COPY patches/bsm-frontend-1.4.0-world-settings.patch /tmp/world-settings.patch
 COPY patches/bsm-frontend-1.4.0-world-import.patch /tmp/world-import.patch
+COPY patches/bsm-frontend-1.4.0-player-recovery.patch /tmp/player-recovery.patch
 RUN git apply --check /tmp/show-all-fields.patch && \
     git apply /tmp/show-all-fields.patch && \
     git apply --check /tmp/friends.patch && \
@@ -30,9 +31,11 @@ RUN git apply --check /tmp/show-all-fields.patch && \
     git apply /tmp/world-settings.patch && \
     git apply --check /tmp/world-import.patch && \
     git apply /tmp/world-import.patch && \
+    git apply --check /tmp/player-recovery.patch && \
+    git apply /tmp/player-recovery.patch && \
     npm ci --no-audit --no-fund && \
     npm run api:check && \
-    npm run test --workspace=bsm-frontend -- tests/unit/pages/WorldImport.test.jsx tests/unit/pages/WorldSettings.test.jsx tests/unit/pages/NetworkPorts.test.jsx tests/unit/pages/ServerProperties.test.jsx tests/unit/pages/GlobalPlayers.test.jsx tests/unit/pages/AccessControl.test.jsx tests/unit/pages/FileManager.test.jsx tests/unit/pages/Overview.test.jsx tests/unit/components/Sidebar.test.jsx tests/unit/pages/ServerConfig.test.jsx tests/unit/pages/Backups.test.jsx tests/unit/pages/Monitor.test.jsx tests/unit/pages/Content.test.jsx tests/unit/pages/OnlinePlayers.test.jsx && \
+    npm run test --workspace=bsm-frontend -- tests/unit/pages/PlayerRecovery.test.jsx tests/unit/pages/WorldImport.test.jsx tests/unit/pages/WorldSettings.test.jsx tests/unit/pages/NetworkPorts.test.jsx tests/unit/pages/ServerProperties.test.jsx tests/unit/pages/GlobalPlayers.test.jsx tests/unit/pages/AccessControl.test.jsx tests/unit/pages/FileManager.test.jsx tests/unit/pages/Overview.test.jsx tests/unit/components/Sidebar.test.jsx tests/unit/pages/ServerConfig.test.jsx tests/unit/pages/Backups.test.jsx tests/unit/pages/Monitor.test.jsx tests/unit/pages/Content.test.jsx tests/unit/pages/OnlinePlayers.test.jsx && \
     npm run build:editable
 
 # Stage 2: Python Build
@@ -71,6 +74,10 @@ COPY --from=python-builder /app/dist/ /app/dist/
 RUN pip install --upgrade pip && \
     pip install --upgrade --force --no-cache-dir $(ls /app/dist/bedrock_server_manager-*.whl)[mysql,mariadb,postgresql] /app/dist/bsm_frontend-*.whl && \
     rm -rf /app/dist
+
+# Bedrock-compatible recovery engine; use prebuilt wheels, never a generic LevelDB.
+RUN pip install --no-cache-dir --only-binary=:all: amulet-leveldb==1.1.1 && \
+    python -c "from leveldb import LevelDB, CompressionType; assert CompressionType.ZlibRawCompression"
 
 # Set default environment variables
 ENV HOST=0.0.0.0

@@ -160,11 +160,41 @@ separate explicit World Settings operation. Current limits are 2 GiB compressed,
 the existing World Settings file operations. The legacy .mcworld replacement
 endpoint remains available with a clearer UI warning.
 
-Phase 2 (player-record association) and Phase 3 (deeper world health and
-recovery) are pending. Identity mapping, safe staged edits and confirmed
-recovery belong in core; optional World Health reporting is a plugin candidate
-once the necessary read-only inspection contracts are available. Player records are never edited in Phase 1; no achievement
-flags are changed and no claim is made about eligibility or account mapping.
+Phase 2 implements offline local-player recovery in core. The optional native
+Bedrock-compatible engine is pinned to amulet-leveldb 1.1.1 in the Docker image
+and is available as the player-recovery Python extra on supported platforms.
+The current workflow uses POSIX file operations; a missing engine produces a
+clear unavailable response rather than opening a world with a generic LevelDB.
+
+The wizard inspects a private copy of the active stopped world's database;
+it lists local and server player records and their verified ServerId references,
+with XP, position, health and inventory previews. A record reference is not a
+verified Gamertag or XUID. No automatic matching is performed: the intended
+account must have joined the world, and the administrator explicitly selects
+an existing linked destination. If identity is ambiguous, do not guess.
+
+Recovery requires a fresh world-content revision, explicit confirmation, an
+unrestricted admin, a stopped server and a successfully verified managed backup
+of the active world and properties. It creates a separate, previously unused
+inactive copy. Supported inventory, equipment, ender-chest, XP, position and
+related fields are copied into the chosen destination's existing NBT compound.
+The destination identity, permissions, game mode, health and unknown fields
+remain unchanged; the source local record is retained. No achievement flags,
+allowlists, world metadata or server properties are modified. Every other
+visible database key/value is compared after reopening the staged copy, and
+non-database files and the source tree are checked for unchanged content before
+publication. These comparisons are not a full database integrity guarantee.
+Recovery never activates the new world; test it through explicit World Settings
+selection and switch back if needed. The import UI also explains duplicate
+folder names rather than silently disabling the button.
+
+Limits: 8 GiB source world, 100,000 files, 500 inspected player records,
+5 million visible database keys, and at least twice the source size plus
+64 MiB of free staging space. The workflow supports local-to-existing-linked
+player recovery within one world; cross-world/advanced player editing, identity
+resolution and World Health reporting remain future work. Phase 3 remains
+pending. Optional World Health reporting is a plugin candidate once the
+necessary read-only inspection contracts are available.
 
 ## Delivery and safety guidelines
 
