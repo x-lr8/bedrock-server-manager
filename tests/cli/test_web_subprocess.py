@@ -66,7 +66,7 @@ async def wait_for_http(port, process=None):
                 await asyncio.sleep(0.05)
 
 
-async def run_cli(command, environment, *arguments):
+async def run_cli(command, environment, *arguments, deadline=20):
     # A real file avoids proactor pipe transports surviving a failed CLI run.
     with tempfile.TemporaryFile() as output_file:
         process = await asyncio.create_subprocess_exec(
@@ -77,7 +77,12 @@ async def run_cli(command, environment, *arguments):
             stderr=asyncio.subprocess.STDOUT,
         )
         try:
-            await asyncio.wait_for(process.wait(), 20)
+            try:
+                await asyncio.wait_for(process.wait(), deadline)
+            except TimeoutError:
+                output_file.seek(0)
+                output = output_file.read().decode(errors="replace")
+                pytest.fail(f"CLI exceeded {deadline}s: {output}")
             output_file.seek(0)
             output = output_file.read().decode(errors="replace")
             assert process.returncode == 0, output
@@ -143,7 +148,11 @@ async def test_detached_web_cli_serves_requested_port_and_cleans_pid(
         pid = int(pid_file.read_text())
         assert pid > 0
         await wait_for_http(port)
-        output = await run_cli(command, environment, "web", "stop")
+        # Allow the graceful shutdown deadline plus CLI initialization/exit time.
+        # The previous 20s outer deadline could kill a valid Windows shutdown.
+        output = await run_cli(
+            command, environment, "web", "stop", "--timeout", "60", deadline=75
+        )
         assert "stopped" in output.lower()
         assert not pid_file.exists()
 
