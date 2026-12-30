@@ -609,3 +609,30 @@ manual session. Player Activity phase 1 manual acceptance is the next DEV
 gate (enable/configure, observe joins/disconnects, multi-server isolation,
 history persistence and permissions). Keep main and production unchanged;
 private server installation templates and other future work remain planned.
+
+
+## Player Activity — DEV phase 1 observations and phase 2 (2026-12-30)
+
+- Operator confirmed phase 1 collection, independent multi-server sessions,
+  reconnect/disconnect accounting, server restart, and history/settings
+  persistence through BSM restart. Non-admin manual testing was skipped at
+  the operator's request (no non-admin account); automated authorization
+  coverage passed. Final manual regression of existing features remains open.
+- Phase 2 implementation: default fleet-wide dashboard independent of the
+  server workspace, with server, Gamertag and local date-range filters
+  (all retained history, today, last 7 days, last 30 days). Combined player
+  summaries identify accounts by XUID internally and merge overlapping
+  confirmed intervals. Server display labels are resolved read-only from
+  existing settings; stored server identifiers and settings values are
+  unchanged. Timestamps use the browser's IANA timezone, with UTC fallback;
+  the chart displays confirmed server session minutes by completion date,
+  including zero-activity days over the visible range (up to 30 days).
+- The existing plugin-private SQLite database and schema, UTC storage,
+  collection semantics, retention, administrator restriction and
+  incomplete-session handling are unchanged. No world/player-data writes,
+  backup modifications, or history migration. No automatic log backfill,
+  CSV export, or delegated permissions in this phase.
+- Focused backend and frontend automated tests passed locally, including
+  authorization, persistence, display labels, independent page filters
+  and stable settings values. CI and DEV operator acceptance pending.
+  No main or production deployment.

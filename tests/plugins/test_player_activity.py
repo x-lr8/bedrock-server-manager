@@ -1,4 +1,6 @@
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from bedrock_server_manager.events.player import (
     PlayerSnapshot,
@@ -67,7 +69,8 @@ def test_scope_exit_snapshot_retention_and_dashboard(tmp_path):
     store.transition(transition(2, "disconnected", server="other"), settings, 1200)
     report = store.report(settings, 1300, "test")
     assert report["totals"]["incomplete"] == 2
-    assert len(report["fleet"]) == 2
+    assert len(report["fleet"]) == 1
+    assert len(store.report(settings, 1300, "")["fleet"]) == 2
     assert report["totals"]["seconds"] == 0
     assert report["totals"]["sessions"] == 2
     assert dashboard(report, settings, "test", 1300)["type"] == "Container"
@@ -98,6 +101,14 @@ async def test_plugin_lifecycle_and_events(
     assert response.headers["Cache-Control"] == "no-store"
     assert (await auth_client.get("/player_activity/ui")).status_code == 403
     assert (await unauth_client.get("/player_activity/ui")).status_code == 401
+    await real_bedrock_server.configuration.update(
+        "custom.bsm_display_name", "DEV - Sample"
+    )
+    schema = app_context.plugin_service.get_settings_schema("player_activity")
+    assert (
+        schema["properties"]["servers"]["items"]["x-bsm-choice-labels"]["test_server"]
+        == "DEV - Sample"
+    )
     # Set settings through own API, not the BSM database.
     result = await plugin.set_plugin_settings(
         dict(servers=["test_server"], retention_days=90)
@@ -119,6 +130,25 @@ async def test_plugin_lifecycle_and_events(
     response = await admin_auth_client.get("/player_activity/ui?server=test_server")
     assert response.status_code == 200
     assert "Sample Player" in response.text
+    assert "DEV - Sample" in response.text
+    assert "All servers · All players" in response.text
+    filtered = await admin_auth_client.get(
+        "/player_activity/ui?activity_server=test_server&activity_player=Sample%20Player&activity_period=today&browser_timezone=America%2FLos_Angeles"
+    )
+    assert filtered.status_code == 200, filtered.text
+    assert "DEV - Sample · Sample Player · Today" in filtered.text
+    assert "America/Los_Angeles" in filtered.text
+    assert (
+        await admin_auth_client.get("/player_activity/ui?activity_period=invalid")
+    ).status_code == 422
+    assert (
+        "Timezone: UTC"
+        in (
+            await admin_auth_client.get(
+                "/player_activity/ui?browser_timezone=Invalid/Zone"
+            )
+        ).text
+    )
     await app_context.events.emit(
         "after_server_player_disconnected",
         transition(2, "disconnected", server="test_server").model_dump(),
@@ -149,3 +179,46 @@ def test_fleet_time_deduplicates_overlapping_sessions_and_marks_gap(tmp_path):
     store.transition(transition(4, "disconnected"), settings, 2000)
     assert store.report(settings, 2000, "")["totals"]["incomplete"] == 1
     assert store.report(settings, 2000, "")["totals"]["seconds"] == 800
+
+
+def test_global_dashboard_filters_dates_and_combines_players(tmp_path):
+    zone = ZoneInfo("America/Los_Angeles")
+    midnight = datetime(2026, 12, 30, tzinfo=zone).timestamp()
+    store = ActivityStore(tmp_path / "activity.sqlite3")
+    store.initialize()
+    settings = PluginSettings(servers=["test", "other"])
+    store.transition(transition(1), settings, midnight - 600)
+    store.transition(transition(1, server="other"), settings, midnight + 120)
+    store.transition(transition(2, "disconnected"), settings, midnight + 600)
+    store.transition(
+        transition(2, "disconnected", server="other"), settings, midnight + 900
+    )
+    store.transition(
+        transition(1, xuid="456").model_copy(update={"name": "Other Player"}),
+        settings,
+        midnight + 1200,
+    )
+    report = store.report(settings, midnight + 1300, "", "Sample Player", "today", zone)
+    assert report["totals"] == dict(
+        players=1, sessions=2, online=0, incomplete=0, seconds=900
+    )
+    assert len(report["players"]) == 1
+    assert report["players"][0]["seconds"] == 900
+    assert report["daily"] == [{"day": "2026-12-30", "minutes": 23.0}]
+    assert sorted(row["seconds"] for row in report["fleet"]) == [600, 780]
+    only = store.report(settings, midnight + 1300, "other", "", "today", zone)
+    assert only["totals"]["seconds"] == 780
+    assert len(only["fleet"]) == 1
+    assert store.report(settings, midnight + 1300, "")["totals"]["seconds"] == 1500
+    view = dashboard(
+        report,
+        settings,
+        "",
+        midnight + 1300,
+        player="Sample Player",
+        period="today",
+        zone=zone,
+        labels={"test": "Peaceful", "other": "Creative"},
+    )
+    assert "Peaceful" in str(view) and "Creative" in str(view)
+    assert "2026-12-29 23:50:00" in str(view)

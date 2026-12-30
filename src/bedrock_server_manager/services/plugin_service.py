@@ -11,6 +11,7 @@ from pydantic import BaseModel, JsonValue, SecretStr, ValidationError
 from pydantic_core import PydanticUndefined, to_jsonable_python
 
 from ..state.changeset import ChangeSet
+from ..state.display_name import DISPLAY_NAME_KEY, display_name_or_none
 from ..state.models import PluginInfoState
 from ..state.updates import UNSET, PluginUpdate, Unset
 from ..utils.server import valid_server_names
@@ -109,6 +110,17 @@ class PluginService:
             if isinstance(node, dict):
                 if node.get("x-bsm-server-name"):
                     node["enum"] = valid_server_names(self.state)
+                    labels = {}
+                    for server_name in node["enum"]:
+                        record = self.state.servers.get(server_name)
+                        if record is not None:
+                            labels[server_name] = (
+                                display_name_or_none(
+                                    record.custom.get(DISPLAY_NAME_KEY)
+                                )
+                                or server_name
+                            )
+                    node["x-bsm-choice-labels"] = labels
                 for child in node.values():
                     choices(child)
             elif isinstance(node, list):
