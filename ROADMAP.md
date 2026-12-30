@@ -10,11 +10,11 @@ to `main`.
 | --- | --- | --- | --- |
 | custom.4 (released) | Network & Ports; World settings | Fleet view, configured overlap checks, editable network properties, saved deployment port pools and hostname, declared slot allocation, full Docker mapping, and copyable connection details; follow up with verified host bindings and richer transport-specific validation. Also add a safe world selector, explicit creation, copy-and-switch rename, and backed-up experiment edits. | Core for configuration and safety; optional future network diagnostics plugin. |
 | custom.5 (released) | World Import & recovery | Improve existing content import with validation, previews, local-player association and safe recovery of player data; pre-change backup and achievement-eligibility warnings where verifiable. | Core import, identity association, recovery and World Trash; scheduled world health reporting deferred to custom.6+. |
-| custom.6 (in development) | Separate frontend; World health & server diagnostics | Native UI migration into separate fork, on-demand offline world/player health checks, actionable startup/configuration and process diagnostics. | Core inspection and safety; optional scheduled diagnostic/advisory plugin. |
+| custom.6 (in development) | Separate frontend; World health & server diagnostics | Native UI migration into separate fork, on-demand offline world/player health checks, actionable startup/configuration and process diagnostics, fleet operation summaries and add-on dependency findings. | Core inspection and safety; optional scheduled diagnostic/advisory plugin. |
 | custom.7 | Server copying & player management | Streamline existing backup-based server copy workflow, unused-port selection, global player activity, safe inventory/XP/position inspection and explicit individual recovery. | Core copy, port allocation, identity and recovery; optional activity analytics plugin. |
-| custom.8 | Storage, file editor & maintenance | Disk usage, dry-run selective cleanup, validation, syntax highlighting, search, diffs, archive operations and reversible configuration changes. | Core authorized operations and restore; optional configuration drift/history reporting plugin. |
+| custom.8 | Storage, file editor & maintenance | Disk usage, dry-run selective cleanup, validation, syntax highlighting, search, diffs, archive operations and reversible configuration changes; fleet maintenance center using existing scheduling, lifecycle and backup APIs. | Core authorized operations and restore; optional configuration drift/history reporting plugin. |
 | custom.9 | Disaster recovery | Application-level backup inspection, recovery readiness and improved restore guidance; preserve offline recovery requirements and reuse backup engine. | Core backup/restore and permission checks; optional health reporting plugin. |
-| custom.10 | Plugin management, profiles & notifications | Per-plugin reload, dependencies and diagnostics, family-friendly vanilla presets, add-on compatibility guidance and optional notification channels. | Core plugin controls, preset capabilities and safety; optional advisory and external notification plugins. |
+| custom.10 | Plugin management, profiles & notifications | Per-plugin reload, dependencies and diagnostics, family-friendly vanilla presets, expanded pre-install/update add-on compatibility guidance and optional notification channels. | Core plugin controls, preset capabilities and safety; optional advisory and external notification plugins. |
 
 ## Paired frontend development
 
@@ -270,3 +270,35 @@ permissions, scheduling, unloading and report retention. Full logical
 database/chunk validation, backup comparison, advanced identity matching
 and automatic monitoring remain pending. Explicit recovery remains the
 existing backed-up copy-only core workflow.
+
+## Custom.6 phase 2 — server operation health
+
+The latest [BSM diagnostics documentation](https://bedrock-server-manager.readthedocs.io/en/latest/extras/diagnostics.html)
+and the current backend contract already provide global operation activity,
+server filters, stage, purpose, outcome, timestamps and bounded history.
+BSM also has process monitoring, lifecycle operations, logs and managed backup
+verification. Phase 2 reuses the existing permission-checked activity endpoint:
+the fleet overview shows the latest observed operation per server, and the
+server monitor displays active work, observed stages, recent results and the
+last observed pre-start backup outcome and duration. Conflicts suggest reviewing
+activity/status before retrying, not automatically starting another operation.
+No additional diagnostic API, automatic repair, plugin, persistent history, or
+backup policy change is needed. Activity is bounded and may be unavailable or
+partial; process launch is not a client-readiness check. The offline phase 1
+inspection already advises on missing pack versions/dependencies and Beta APIs;
+broader pre-install/update compatibility remains an optional advisor candidate.
+Validate the paired immutable frontend and all existing custom workflows on DEV
+before publishing custom.6; production promotion is a separate step.
+
+## Fleet maintenance and future extensions
+
+Custom.7 prioritizes guided copying and read-only player inspection before
+explicit individual record recovery. Custom.8 includes a fleet maintenance
+center (preview server selection, check players, announce maintenance, review
+backup/update results); reuse the existing scheduler and lifecycle operations
+rather than a second scheduler. Custom.9 focuses on recovery readiness and
+restore guidance, not a replacement backup engine. Keep advisory automation,
+activity history, add-on compatibility advice and external notifications opt-in
+plugins when supported by scoped APIs. A separate future in-game world navigator
+may use a Minecraft add-on with a BSM integration plugin; do not switch active
+worlds underneath connected players or share data across worlds automatically.
