@@ -9,7 +9,7 @@ from click.testing import CliRunner
 
 from bedrock_server_manager.__main__ import create_cli_app
 from bedrock_server_manager.backups.archive import safe_name
-from bedrock_server_manager.error import BackupRestoreError
+from bedrock_server_manager.error import BackupRestoreError, UserInputError
 from bedrock_server_manager.plugins.files import read_plugin_json, write_plugin_json
 
 
@@ -311,6 +311,21 @@ async def test_prepare_new_server_remaps_ports_without_restoring_source(
         await target.properties.get_server_property("enable-lan-visibility") == "false"
     )
     assert await target.properties.get_server_property("server-name") == "recovered"
+    # A duplicate name is actionable validation, not a generic filesystem error.
+    with pytest.raises(UserInputError, match="already registered") as duplicate:
+        await prepare_backup_copy(
+            PrepareBackupCopyRequest(
+                server_name=server.server_name,
+                backup_id=snapshot.backup_id,
+                target_server="recovered",
+                server_port=19144,
+                server_portv6=19145,
+            ),
+            app_context=app_context,
+        )
+    from bedrock_server_manager.failures import classify_failure
+
+    assert "already registered" in classify_failure(duplicate.value).error.message
     # Another preparation must not reuse the ports even before restoration.
     with pytest.raises(BackupRestoreError, match="not used"):
         await prepare_backup_copy(

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Awaitable, Callable, Dict, Optional
 
 from pydantic import JsonValue
 
-from ..error import ConfigParseError
+from ..error import ConfigParseError, ResourceNotFoundError
 from ..models.common import BanMutation
 from ..state.changeset import ChangeSet
 from ..state.display_name import DISPLAY_NAME_KEY, normalize_display_name
@@ -94,7 +94,12 @@ class ServerService:
         )
 
     async def update_setting(
-        self, server_name: str, key: str, value: JsonValue
+        self,
+        server_name: str,
+        key: str,
+        value: JsonValue,
+        *,
+        require_existing: bool = False,
     ) -> None:
         """Apply a single configuration path to the latest validated snapshot."""
         if key == f"custom.{DISPLAY_NAME_KEY}":
@@ -109,6 +114,8 @@ class ServerService:
 
         def build(existing: ServerConfigState | None) -> ServerConfigState:
             self.state.servers.maintenance(server_name).check()
+            if require_existing and existing is None:
+                raise ResourceNotFoundError("Server registration no longer exists.")
             record = existing or ServerConfigState(server_name=server_name)
             data = record.model_dump()
             if parts[0] == "custom":

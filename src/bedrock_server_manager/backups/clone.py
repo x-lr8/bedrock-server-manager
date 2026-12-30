@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from uuid import uuid4
 
-from ..error import BackupRestoreError
+from ..error import BackupRestoreError, UserInputError
 from ..models.backup_restore import PrepareBackupCopyResponse
 from ..models.install import InstallNewServerRequest
 from ..state.display_name import DISPLAY_NAME_KEY
@@ -142,12 +142,14 @@ async def _prepare_copy(request, context) -> PrepareBackupCopyResponse:
     if request.server_port == request.server_portv6:
         raise BackupRestoreError("Choose distinct IPv4 and IPv6 ports.")
     if request.target_server in context.state.servers.servers:
-        raise BackupRestoreError("Choose a new, unused server name.")
+        raise UserInputError(
+            "Destination server name is already registered. Choose an unused name or resolve the orphaned server registration before retrying."
+        )
     target_directory = (
         Path(context.settings.get("paths.servers")) / request.target_server
     )
     if await run_in_thread(target_directory.exists):
-        raise BackupRestoreError(
+        raise UserInputError(
             "Destination directory already exists; choose an unused server name."
         )
     source = context.get_server(request.server_name, require_installation=False).backups

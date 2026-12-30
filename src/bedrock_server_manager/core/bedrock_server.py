@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
 
-from ..error import ConfigParseError, UserInputError
+from ..error import ConfigParseError, ResourceNotFoundError, UserInputError
 from ..state.display_name import DISPLAY_NAME_KEY, display_name_or_none
 from .data import PlayerRecord, SummaryRecord
 from .server.addon import ServerAddons
@@ -161,8 +161,16 @@ class BedrockServer(ServerResources):
         if self.process.run is not None:
             return self.process.run.phase
         status = await self.get_status(running=running)
+        if self.state is not None and self.state.servers.get(self.server_name) is None:
+            return status
         if status != self.configuration.snapshot().status:
-            await self.set_status_in_config(status, cancellable=False)
+            try:
+                await self.configuration.set_status(
+                    status, self.events, cancellable=False, require_existing=True
+                )
+            except ResourceNotFoundError:
+                # Deletion can commit while a monitor probe is awaiting the write lock.
+                pass
         return status
 
     async def ensure_stopped(self) -> None:

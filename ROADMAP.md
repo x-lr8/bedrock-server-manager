@@ -381,3 +381,17 @@ mapping preservation, unique initial naming, and source archive preservation.
 Phase 2 is pending isolated DEV acceptance testing. Keep main and production
 unchanged. Player management enhancements and optional activity plugin remain
 future phases of custom.7.
+
+### Phase 2 acceptance blocker: orphaned registration
+
+DEV testing reproduced a deletion defect: the final process probe after deleting
+server data could recreate a STOPPED/UNKNOWN registration, hidden from the fleet
+but blocking reuse of its name. Core now uses a non-reconciling final probe and
+requires an existing registration for background status persistence, including
+when deletion commits while the status write is waiting. Duplicate clone names
+and existing destination directories report actionable validation errors.
+Existing orphaned records are not removed automatically; preview the existing
+BSM offline `cleanup --servers --dry-run` workflow and review the results before
+maintenance. Retest clone prepare, restore, delete and reuse of the same name
+on DEV. No frontend change, schema migration, world or backup modification, or
+production promotion is required by this patch.

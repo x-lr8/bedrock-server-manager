@@ -142,6 +142,15 @@ async def test_server_api_lifecycle_settings_commands_and_deletion(
     )
     assert del_res.status == "success" and del_res.server_name == name
     assert not path.exists() and name not in app_context._servers
+    assert app_context.state.servers.get(name) is None
+    # A stale process probe must not recreate the deleted registration.
+    await real_bedrock_server.reconcile_status(False)
+    assert app_context.state.servers.get(name) is None
+    async with app_context.storage.transaction() as session:
+        assert (
+            await app_context.storage.server_repo.get_server_by_name(session, name)
+            is None
+        )
 
 
 async def test_process_status_is_separate_from_summary(

@@ -30,7 +30,9 @@ class ServerConfiguration:
             server_name=self.server.server_name
         )
 
-    async def update(self, key: str, value: JsonValue) -> None:
+    async def update(
+        self, key: str, value: JsonValue, *, require_existing: bool = False
+    ) -> None:
         if not key:
             raise MissingArgumentError("Config key cannot be empty.")
         if self.server.state is None or self.server.storage is None:
@@ -38,7 +40,7 @@ class ServerConfiguration:
                 "Server configuration writes require AppState and Storage."
             )
         await ServerService(self.server.state, self.server.storage).update_setting(
-            self.server.server_name, key, value
+            self.server.server_name, key, value, require_existing=require_existing
         )
 
     async def set_status(
@@ -47,6 +49,7 @@ class ServerConfiguration:
         events: EventPublisher | None = None,
         *,
         cancellable: bool = True,
+        require_existing: bool = False,
     ) -> StatusResult:
         request = StatusRequest(server_name=self.server.server_name, status=status)
         data = {**request.model_dump(), "request": request}
@@ -64,7 +67,9 @@ class ServerConfiguration:
                         control.cancel_reason or "Status change cancelled"
                     )
             previous = self.snapshot().status
-            await self.update("server_info.status", request.status)
+            await self.update(
+                "server_info.status", request.status, require_existing=require_existing
+            )
             result = StatusResult(
                 message=f"Server status set to {request.status}.",
                 server_name=request.server_name,

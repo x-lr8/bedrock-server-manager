@@ -1014,7 +1014,9 @@ class AppContext:
             server = self._servers[server_name]
 
             # 2. Stop the server if it is running.
-            if await server.is_running():
+            # Deletion may already have removed the persisted registration.
+            # A final process probe must not recreate it through reconciliation.
+            if await server.is_running(reconcile=False):
                 await server.stop()
 
             if self.loop is not None:
