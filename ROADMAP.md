@@ -395,3 +395,13 @@ BSM offline `cleanup --servers --dry-run` workflow and review the results before
 maintenance. Retest clone prepare, restore, delete and reuse of the same name
 on DEV. No frontend change, schema migration, world or backup modification, or
 production promotion is required by this patch.
+
+## Custom.7 Phase 2 DEV acceptance
+
+Validated the paired Phase 2 frontend and backend `c64e8f3f1820563fe16f69f93778b9479c43a9da`: workspace and network editor synchronize with unsaved-draft protection; the prepared clone keeps a distinct display/advertised name, receives its declared port pair and NetherNet mapping without manual edits, and remains stopped until explicit restore/start. Verified restored buildings, inventory and XP, simultaneous isolated gameplay, deletion, database deregistration, port release, and repeated preparation/deletion with the same name and ports. The orphan regression is resolved in DEV. No main/production promotion.
+
+## Custom.7 Phase 3 — player directory and offline inspection
+
+Audit: upstream already provides the global Gamertag/XUID directory, log scan and scheduling, current observed players through authorized fleet summaries, and per-server access/online player management. Reuse these instead of creating a parallel player database or log scanner. The frontend adds local directory filtering and an observed fleet-presence table; unavailable/offline/stopped presence is distinct from zero observed players. No new activity persistence or transfer commands.
+
+The existing offline World Health and Player Recovery endpoints gain an optional nullable `slot` on each supported item, read from the existing NBT compound only. Missing or invalid slot data remains unknown; no slot inferred from list order. No database migration, new permissions, write path, change to recovery fields, or change to stopped-server/copy/verified backup safeguards. Both views share an inspector with recorded slot labels, hotbar indication, dimension names, rounded health and copyable displayed coordinates. Identity references remain unverified; no automatic cross-world or Gamertag matching. Report comparison/export, offhand detail and broader explicit recovery are future work; historical join/leave/session analysis remains an opt-in scoped Player Activity plugin rather than core. DEV acceptance pending; preserve all existing functionality and data, main remains unchanged.

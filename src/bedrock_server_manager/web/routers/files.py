@@ -543,6 +543,7 @@ async def import_inactive_world(
 class RecoveryItem(BaseModel):
     name: str
     count: int
+    slot: int | None = Field(default=None, ge=0, le=255)
 
 
 class RecoveryRecord(BaseModel):

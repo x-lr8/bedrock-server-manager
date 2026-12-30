@@ -27,12 +27,13 @@ def integer(name, value):
     return tag(3, name, struct.pack("<i", value))
 
 
-def player(level, item, uid, permission):
+def player(level, item, uid, permission, slot=None):
     inventory = (
         b"\x0a"
         + struct.pack("<i", 1)
         + string("Name", item)
         + tag(1, "Count", b"\x01")
+        + (tag(1, "Slot", struct.pack("<b", slot)) if slot is not None else b"")
         + b"\x00"
     )
     return compound(
@@ -68,7 +69,7 @@ def test_merge_preserves_identity_and_unknown_fields():
         )
     assert recovery._summary(b"~local_player", local, [])["level"] == 19
     assert recovery._summary(b"~local_player", local, [])["inventory"] == [
-        {"name": "minecraft:diamond", "count": 1}
+        {"name": "minecraft:diamond", "count": 1, "slot": None}
     ]
     with pytest.raises(FileManagerError):
         recovery._merge(compound(integer("PlayerLevel", 3)), target)
@@ -135,3 +136,16 @@ def test_native_recovery_preserves_every_other_record_and_original(tmp_path):
         original / "level.dat"
     ).read_bytes()
     assert (recovered / "behavior_packs/manifest.json").read_bytes() == b"{}"
+
+
+def test_inventory_slots_are_observed_not_inferred():
+    for slot in (0, 8, 35, None, -1):
+        value = player(5, "minecraft:apple", 1, 0, slot)
+        summary = recovery._summary(b"~local_player", value, [])
+        assert summary["inventory"] == [
+            {
+                "name": "minecraft:apple",
+                "count": 1,
+                "slot": slot if slot != -1 else None,
+            }
+        ]

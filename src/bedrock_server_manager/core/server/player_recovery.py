@@ -110,7 +110,17 @@ def _items(raw, tags, name):
         item = raw[slice(field[1] + 2, field[2])].decode("utf-8", errors="replace")
         count = _number(raw, tags, (name, path[1], "Count"))
         if item and item != "minecraft:air" and isinstance(count, int) and count > 0:
-            items.append({"name": item[:160], "count": count})
+            # Only expose a slot recorded by NBT; list order is not slot identity.
+            slot = _number(raw, tags, (name, path[1], "Slot"))
+            items.append(
+                {
+                    "name": item[:160],
+                    "count": count,
+                    "slot": (
+                        slot if isinstance(slot, int) and 0 <= slot <= 255 else None
+                    ),
+                }
+            )
     return items[:100]
 
 
