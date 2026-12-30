@@ -566,12 +566,19 @@ class WorldHealthFinding(BaseModel):
     message: str
 
 
+class MissingWorldPack(BaseModel):
+    kind: Literal["behavior", "resource"]
+    pack_id: str = Field(pattern=r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$")
+    version: tuple[int, int, int]
+
+
 class WorldHealthReport(BaseModel):
     world: str
     revision: str
     metadata: Literal["readable", "unavailable"]
     database: Literal["player_records_readable", "unavailable"]
     pack_references: int | None
+    missing_packs: list[MissingWorldPack] = Field(default_factory=list)
     records: list[RecoveryRecord]
     findings: list[WorldHealthFinding]
     omitted_findings: int
@@ -605,6 +612,71 @@ async def inspect_world_health(
             ):
                 raise HTTPException(409, "Server state changed. Inspect again.")
             return WorldHealthReport(**result)
+    except (OSError, file_manager.FileManagerError) as error:
+        raise _error(error) from error
+
+
+class MissingPackCopyRequest(BaseModel):
+    active: str = Field(min_length=1, max_length=80)
+    destination: str = Field(min_length=1, max_length=80)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    missing_packs: list[MissingWorldPack] = Field(min_length=1, max_length=512)
+    confirmed: Literal[True]
+
+
+@router.post(
+    "/api/server/{server_name}/world/missing-pack-copy",
+    operation_id="copy_without_missing_world_packs",
+    response_model=WorldSettingsResult,
+)
+async def copy_without_missing_world_packs(
+    payload: MissingPackCopyRequest, server=Depends(file_server)
+):
+    try:
+        async with server.operation_lock:
+            if await server.is_running(force_scan=True):
+                raise HTTPException(
+                    409, "Stop the Minecraft server before pack cleanup."
+                )
+            active = await _active_world(server)
+            if payload.active != active:
+                raise HTTPException(409, "Active world changed. Inspect again.")
+            root = server.paths.server_dir
+            name = world_settings.name_ok(payload.destination)
+            if name.casefold() == active.casefold() or await run_in_thread(
+                world_settings.exists_name, root, name
+            ):
+                raise HTTPException(
+                    409, "A world folder with this name already exists."
+                )
+            if not await run_in_thread(world_settings.valid_world, root, active):
+                raise HTTPException(409, "Active world is missing or unsafe.")
+            backup = await server.backups.create_snapshot(
+                mode="selected", components=["world", "server.properties"]
+            )
+            verified = await server.backups.verify_snapshot(backup.backup_id)
+            if verified.status != "verified":
+                raise HTTPException(409, "Safety backup could not be verified.")
+            if (
+                await server.is_running(force_scan=True)
+                or await _active_world(server) != active
+            ):
+                raise HTTPException(
+                    409, "Server state changed during backup. Inspect again."
+                )
+            await run_in_thread(
+                world_health.copy_without_missing_packs,
+                root,
+                active,
+                name,
+                payload.revision,
+                [entry.model_dump(mode="json") for entry in payload.missing_packs],
+            )
+            return WorldSettingsResult(
+                active=active,
+                backup=backup.backup_id,
+                message="Pack cleanup copy created as inactive. Inspect it before selecting.",
+            )
     except (OSError, file_manager.FileManagerError) as error:
         raise _error(error) from error
 

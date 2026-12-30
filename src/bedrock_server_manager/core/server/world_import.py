@@ -1,6 +1,7 @@
 """Read-only archive inspection and non-overwriting import of inactive worlds."""
 
 import hashlib
+import json
 import os
 import shutil
 import stat
@@ -13,6 +14,7 @@ from ...utils.threads import check_cancellation
 from ..files import extract_archive, validate_archive
 from . import file_manager as fm
 from . import world_settings as ws
+from .world_health import MAX_JSON, MAX_PACKS, _identity
 
 MAX_ARCHIVE = 2 * 1024**3
 MAX_EXPANDED = 8 * 1024**3
@@ -31,6 +33,67 @@ def _digest(stream, cancellation_event):
         digest.update(chunk)
     stream.seek(0)
     return digest.hexdigest()
+
+
+def _read_pack_json(archive, member):
+    if member.file_size > MAX_JSON:
+        raise ValueError("Pack JSON exceeds inspection limit")
+    with archive.open(member) as stream:
+        raw = stream.read(MAX_JSON + 1)
+    if len(raw) > MAX_JSON:
+        raise ValueError("Pack JSON exceeds inspection limit")
+    return json.loads(raw)
+
+
+def _archive_pack_warnings(archive, files, prefix, kind, cancellation_event):
+    """Check embedded manifest IDs/versions only; never infer licensing."""
+    reference = files.get(prefix / f"world_{kind}_packs.json")
+    if reference is None:
+        return []
+    try:
+        entries = _read_pack_json(archive, reference)
+        if not isinstance(entries, list) or len(entries) > MAX_PACKS:
+            raise ValueError("Unsupported references")
+        references = {_identity(entry, "pack_id") for entry in entries}
+    except (ValueError, TypeError, KeyError, RecursionError, UnicodeError):
+        return [f"{kind.title()} pack references could not be fully inspected."]
+    if not references:
+        return []
+    manifests = [
+        member
+        for path, member in files.items()
+        if path.is_relative_to(prefix / f"{kind}_packs")
+        and path.name == "manifest.json"
+    ]
+    installed = set()
+    incomplete = len(manifests) > MAX_PACKS
+    for member in manifests[:MAX_PACKS]:
+        check_cancellation(cancellation_event)
+        try:
+            installed.add(_identity(_read_pack_json(archive, member)["header"], "uuid"))
+        except (ValueError, TypeError, KeyError, RecursionError, UnicodeError):
+            incomplete = True
+    warnings = []
+    if incomplete:
+        warnings.append(f"Some embedded {kind} manifests could not be inspected.")
+    missing = sorted(references - installed)
+    if missing:
+        examples = ", ".join(
+            f"{uuid} ({'.'.join(map(str, version))})" for uuid, version in missing[:5]
+        )
+        warnings.append(
+            f"{kind.title()} pack references without a matching inspected embedded "
+            f"manifest: {len(missing)} ({examples}"
+            + (", additional references omitted" if len(missing) > 5 else "")
+            + "). Check installed server packs before activating. Marketplace packs "
+            "may be unavailable on self-hosted Bedrock Dedicated Server; "
+            "missing manifests alone do not establish Marketplace origin."
+        )
+    warnings.append(
+        f"{kind.title()} pack references present; target server dependencies "
+        "and runtime compatibility are not verified."
+    )
+    return warnings
 
 
 def _inspect(archive, cancellation_event):
@@ -133,10 +196,9 @@ def _inspect(archive, cancellation_event):
             p.is_relative_to(prefix / (kind + "_packs")) and p.name == "manifest.json"
             for p in files
         )
-        if prefix / f"world_{kind}_packs.json" in files:
-            warnings.append(
-                f"{kind.title()} pack references present; installed dependencies are not verified."
-            )
+        warnings.extend(
+            _archive_pack_warnings(archive, files, prefix, kind, cancellation_event)
+        )
     seed = value("RandomSeed", 4, "<q")
     has_creative_history = None if creative_history is None else bool(creative_history)
     return prefix, {

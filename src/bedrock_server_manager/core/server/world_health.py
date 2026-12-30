@@ -64,7 +64,7 @@ def _dependencies(entries):
     return results
 
 
-def _pack_checks(root, staged, flags, note, cancellation_event):
+def _pack_checks(root, staged, flags, note, cancellation_event, missing_packs=None):
     """Check explicit UUID/version references, not runtime compatibility."""
     installed = {}
     references = []
@@ -131,6 +131,14 @@ def _pack_checks(root, staged, flags, note, cancellation_event):
         matches = installed.get((kind, identity), [])
         if not matches:
             note("warning", f"No matching local manifest found for {label}.")
+            if missing_packs is not None and not incomplete:
+                entry = {
+                    "kind": kind,
+                    "pack_id": identity[0],
+                    "version": list(identity[1]),
+                }
+                if entry not in missing_packs:
+                    missing_packs.append(entry)
             continue
         if len(matches) > 1:
             note(
@@ -238,6 +246,7 @@ def inspect(root, name, cancellation_event=None):
     flags = {}
     records = []
     references = None
+    missing_packs = []
     with pr._stage(root, name, cancellation_event) as (original, staged, revision):
         try:
             raw = _read(staged, (), "level.dat", ws.LIMIT)
@@ -264,7 +273,9 @@ def inspect(root, name, cancellation_event=None):
                 )
         except (OSError, ValueError, struct.error, fm.FileManagerError):
             note("warning", "level.dat could not be safely interpreted.")
-        references = _pack_checks(root, staged, flags, note, cancellation_event)
+        references = _pack_checks(
+            root, staged, flags, note, cancellation_event, missing_packs
+        )
         try:
             current = _read(staged, ("db",), "CURRENT", 256).decode("ascii").strip()
             if not re.fullmatch(r"MANIFEST-[0-9]+", current):
@@ -295,7 +306,60 @@ def inspect(root, name, cancellation_event=None):
         "metadata": metadata,
         "database": database,
         "pack_references": references,
+        "missing_packs": missing_packs,
         "records": records,
         "findings": findings,
         "omitted_findings": omitted,
     }
+
+
+def copy_without_missing_packs(
+    root, name, destination, revision, reviewed, cancellation_event=None
+):
+    """Stage an unchanged world and remove only explicitly reviewed missing references."""
+    ws.name_ok(destination)
+    if ws.exists_name(root, destination):
+        raise fm.FileManagerError("A world folder with this name already exists.", 409)
+    with pr._stage(root, name, cancellation_event, revision) as (
+        original,
+        staged,
+        before,
+    ):
+        missing = []
+        _pack_checks(root, staged, {}, lambda *_: None, cancellation_event, missing)
+        if not missing or missing != reviewed:
+            raise fm.FileManagerError(
+                "Missing pack findings changed or are incomplete. Run diagnostics again.",
+                409,
+            )
+        for kind in ("behavior", "resource"):
+            selected = {
+                (entry["pack_id"], tuple(entry["version"]))
+                for entry in reviewed
+                if entry["kind"] == kind
+            }
+            if not selected:
+                continue
+            filename = f"world_{kind}_packs.json"
+            entries = _json(staged, (), filename)
+            kept = [
+                entry
+                for entry in entries
+                if _identity(entry, "pack_id") not in selected
+            ]
+            # Private staging only; the source world and all DB bytes remain untouched.
+            (staged / filename).write_text(
+                json.dumps(kept, indent=2) + "\n", encoding="utf-8"
+            )
+        if pr._tree_revision(original, cancellation_event)[0] != before:
+            raise fm.FileManagerError("Original world changed during cleanup.", 409)
+        check_cancellation(cancellation_event)
+        with fm.directory(root, ("worlds",)) as fd:
+            if ws.exists_name(root, destination):
+                raise fm.FileManagerError("Destination appeared during cleanup.", 409)
+            os.mkdir(destination, dir_fd=fd)
+            try:
+                os.rename(staged, destination, dst_dir_fd=fd)
+            except BaseException:
+                os.rmdir(destination, dir_fd=fd)
+                raise

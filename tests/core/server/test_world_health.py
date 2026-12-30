@@ -79,6 +79,9 @@ def test_read_only_report_and_pack_diagnostics(tmp_path, monkeypatch):
     assert result["metadata"] == "readable"
     assert result["database"] == "player_records_readable"
     assert result["pack_references"] == 2
+    assert result["missing_packs"] == [
+        {"kind": "behavior", "pack_id": MISSING, "version": [1, 0, 0]}
+    ]
     assert len(result["records"]) == 3
     findings = " ".join(f["message"] for f in result["findings"])
     for expected in (
@@ -151,3 +154,61 @@ def test_unreadable_references_and_linked_packs_are_not_reported_as_healthy(
     assert report["pack_references"] is None
     assert any("could not be fully read" in f["message"] for f in report["findings"])
     assert any("No matching local manifest" in f["message"] for f in report["findings"])
+
+
+def test_missing_pack_copy_preserves_all_other_world_bytes(tmp_path):
+    world = source(tmp_path)
+    (world / "db/000002.ldb").write_bytes(b"synthetic player and terrain bytes")
+    refs = [
+        {"pack_id": PACK, "version": [1, 0, 0], "extra": "keep"},
+        {"pack_id": MISSING, "version": [1, 0, 0]},
+    ]
+    (world / "world_behavior_packs.json").write_text(json.dumps(refs))
+    pack = tmp_path / "behavior_packs/Synthetic"
+    pack.mkdir(parents=True)
+    (pack / "manifest.json").write_text(
+        json.dumps({"header": {"uuid": PACK, "version": [1, 0, 0]}})
+    )
+    revision = pr._tree_revision(world, None)[0]
+    selected = [{"kind": "behavior", "pack_id": MISSING, "version": [1, 0, 0]}]
+    health.copy_without_missing_packs(tmp_path, "Original", "Clean", revision, selected)
+    clean = world.parent / "Clean"
+    assert json.loads((clean / "world_behavior_packs.json").read_text()) == refs[:1]
+    for path in world.rglob("*"):
+        if path.is_file() and path.name != "world_behavior_packs.json":
+            assert (clean / path.relative_to(world)).read_bytes() == path.read_bytes()
+    assert pr._tree_revision(world, None)[0] == revision
+    with pytest.raises(pr.fm.FileManagerError, match="already exists"):
+        health.copy_without_missing_packs(
+            tmp_path, "Original", "Clean", revision, selected
+        )
+
+
+def test_missing_pack_copy_rejects_stale_or_incomplete_review(tmp_path):
+    world = source(tmp_path)
+    (world / "world_behavior_packs.json").write_text(
+        json.dumps([{"pack_id": MISSING, "version": [1, 0, 0]}])
+    )
+    selected = [{"kind": "behavior", "pack_id": MISSING, "version": [1, 0, 0]}]
+    revision = pr._tree_revision(world, None)[0]
+    with pytest.raises(pr.fm.FileManagerError, match="changed since preview"):
+        health.copy_without_missing_packs(
+            tmp_path, "Original", "Clean", "a" * 64, selected
+        )
+    pack = tmp_path / "behavior_packs/Synthetic"
+    pack.mkdir(parents=True)
+    (pack / "manifest.json").write_text(
+        json.dumps({"header": {"uuid": MISSING, "version": [1, 0, 0]}})
+    )
+    with pytest.raises(pr.fm.FileManagerError, match="changed or are incomplete"):
+        health.copy_without_missing_packs(
+            tmp_path, "Original", "Clean", revision, selected
+        )
+    assert not (world.parent / "Clean").exists()
+    (pack / "manifest.json").write_text("invalid")
+    with pytest.raises(pr.fm.FileManagerError, match="changed or are incomplete"):
+        health.copy_without_missing_packs(
+            tmp_path, "Original", "Clean", revision, selected
+        )
+    assert not (world.parent / "Clean").exists()
+    assert pr._tree_revision(world, None)[0] == revision

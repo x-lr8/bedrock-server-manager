@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -173,3 +174,41 @@ async def test_zip_upload_is_listed_and_cannot_replace_archive(
         json={"filename": path.name},
     )
     assert legacy.status_code == 400
+
+
+def test_preview_reports_missing_pack_versions_without_editing_archive(tmp_path):
+    pack = "12345678-1234-1234-1234-123456789abc"
+    reference = {"pack_id": pack, "version": [1, 1, 1]}
+    path = make_archive(
+        tmp_path / "pack.mcworld",
+        extras={
+            "world_behavior_packs.json": json.dumps([reference]),
+            "behavior_packs/example/manifest.json": json.dumps(
+                {"header": {"uuid": pack, "version": [1, 1, 0]}}
+            ),
+        },
+    )
+    before = path.read_bytes()
+    warnings = wi.inspect_archive(path)["warnings"]
+    assert any("without a matching inspected embedded manifest" in w for w in warnings)
+    assert any(pack in w and "Marketplace" in w for w in warnings)
+    assert path.read_bytes() == before
+
+
+def test_preview_exact_match_and_empty_lists_are_not_missing_dependencies(tmp_path):
+    pack = "12345678-1234-1234-1234-123456789abc"
+    path = make_archive(
+        tmp_path / "pack.mcworld",
+        extras={
+            "world_behavior_packs.json": json.dumps(
+                [{"pack_id": pack, "version": [1, 1, 1]}]
+            ),
+            "world_resource_packs.json": "[]",
+            "behavior_packs/example/manifest.json": json.dumps(
+                {"header": {"uuid": pack, "version": [1, 1, 1]}}
+            ),
+        },
+    )
+    warnings = wi.inspect_archive(path)["warnings"]
+    assert not any("without a matching" in w for w in warnings)
+    assert not any(w.startswith("Resource pack references") for w in warnings)
