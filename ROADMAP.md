@@ -553,3 +553,29 @@ enabled and the account has access. No new parallel canonical player database
 or invasive gameplay telemetry. Core contracts change only if a required
 supported event or authorization capability is genuinely missing. Keep main
 and production unchanged until approved.
+
+
+### Player Activity phase 1 (implemented on DEV; acceptance pending)
+
+Bundled optional plugin `player_activity` v0.1.0, disabled by default.
+Explicit server selection (empty means none), configurable retention
+(90 days by default), private SQLite session storage, typed connection and
+snapshot observers, persistent per-generation/XUID/sequence deduplication,
+and conservative incomplete sessions on server exit, lost presence,
+storage gaps, deselection or plugin restart. Confirmed time is observation
+time, including idle time; it does not imply active gameplay. The native
+JSON dashboard is restricted to unrestricted administrator sessions, with
+per-server and fleet summaries, retained first/last observations, average
+and longest completed sessions, ongoing/recent session detail, 30-day chart
+of completed server session hours by UTC end date and 30-second refresh.
+Fleet confirmed time merges overlapping intervals per XUID. No changes to
+world files, player records, access lists, backups, existing plugin defaults,
+or frontend contracts; no raw XUID in dashboard responses. No automatic
+historical backfill. Source is separate from the canonical player registry.
+Manual DEV acceptance pending: verify enabled/disabled module, per-server
+settings and page, connect/reconnect/disconnect, server restart, multiple
+servers, reload, privacy, and unchanged existing data. Future additions:
+local timezone and date/player filters, explicit lifecycle timeline,
+CSV/export/delete controls, delegated server-scoped access and opt-in bounded
+log backfill. Custom.7 phase 3 and world layout/import acceptance remain open.
+No main or production deployment.
