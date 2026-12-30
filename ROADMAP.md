@@ -736,3 +736,21 @@ Implemented for DEV:
   pending. Measure cold/warm runs before marking optimization accepted.
   Do not add third-party runners or reduce test coverage.
 
+### First optimized runs — preliminary results (2026-12-30)
+
+Measured from job logs, excluding initial queue time: frontend build/browser
+elapsed time 369s -> 222s (~40% lower) with all coverage preserved. Frontend
+runner time 421s -> 376s; backend runner time 1621s -> 1489s (includes
+failed jobs, not a clean acceptance baseline). DEV publish 91s -> 139s on
+the first cache-populating run; cache export succeeded, with ~30s spent on
+cache preparation/export. DEV image verification and equal tag digests
+passed. Warm-cache reuse and a completely green matrix remain pending.
+
+Backend pre-commit detected the extra trailing newline in this roadmap;
+Windows Python 3.11 hit a transient sharing violation while removing a
+stopped recovered process's PID generation record. Correct EOF and add
+bounded retries for Windows sharing/lock violations, checking PID and
+creation time again on each attempt and propagating persistent or unrelated
+errors. Regression tests simulate both PID-file locks and a replaced
+identity. The focused process tests passed locally (19); native Windows and
+warm-cache verification remain CI gates. No world/player/backup changes.

@@ -1,7 +1,11 @@
 import asyncio
+import json
+import os
+from unittest.mock import Mock
 
 import pytest
 
+from bedrock_server_manager.core.server.process import ServerProcess
 from bedrock_server_manager.error import ServerStartError
 
 
@@ -232,3 +236,89 @@ async def test_recovered_process_emits_status_change_event(
         app_context.events.unsubscribe(sub)
         await server.stop()
         await asyncio.wait_for(child.wait(), 5)
+
+
+def survivor_identity(tmp_path):
+    pid_path = tmp_path / "bedrock_test.pid"
+    record_path = tmp_path / "bedrock_test.pid.json"
+    server = Mock()
+    server.server_name = "test"
+    server.get_pid_file_path.return_value = str(pid_path)
+    pid_path.write_text("123", encoding="utf-8")
+    record_path.write_text(
+        json.dumps({"pid": 123, "created_at": 1000.0, "generation": "old"}),
+        encoding="utf-8",
+    )
+    return ServerProcess(server), pid_path, record_path
+
+
+@pytest.mark.parametrize("locked_file", ["record", "pid"])
+async def test_survivor_cleanup_retries_windows_file_lock(
+    tmp_path, monkeypatch, locked_file
+):
+    process, pid_path, record_path = survivor_identity(tmp_path)
+    locked_path = record_path if locked_file == "record" else pid_path
+    original_remove = os.remove
+    attempts = 0
+
+    def remove(path, *args, **kwargs):
+        nonlocal attempts
+        if os.fspath(path) == str(locked_path):
+            attempts += 1
+            if attempts == 1:
+                error = PermissionError("simulated Windows sharing violation")
+                error.winerror = 32
+                raise error
+        return original_remove(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "remove", remove)
+    await process._remove_survivor_identity(123, 1000.0)
+    assert attempts == 2
+    assert not pid_path.exists()
+    assert not record_path.exists()
+
+
+async def test_survivor_cleanup_rechecks_replacement_after_file_lock(
+    tmp_path, monkeypatch
+):
+    process, pid_path, record_path = survivor_identity(tmp_path)
+    original_remove = os.remove
+    replacement = {"pid": 123, "created_at": 2000.0, "generation": "new"}
+    attempts = 0
+
+    def remove(path, *args, **kwargs):
+        nonlocal attempts
+        if os.fspath(path) == str(record_path):
+            attempts += 1
+            record_path.write_text(json.dumps(replacement), encoding="utf-8")
+            error = PermissionError("simulated Windows sharing violation")
+            error.winerror = 32
+            raise error
+        return original_remove(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "remove", remove)
+    await process._remove_survivor_identity(123, 1000.0)
+    assert attempts == 1
+    assert json.loads(record_path.read_text(encoding="utf-8")) == replacement
+    assert pid_path.read_text(encoding="utf-8") == "123"
+
+
+async def test_survivor_cleanup_does_not_hide_unrelated_permission_error(
+    tmp_path, monkeypatch
+):
+    process, pid_path, record_path = survivor_identity(tmp_path)
+    original_remove = os.remove
+    attempts = 0
+
+    def remove(path, *args, **kwargs):
+        nonlocal attempts
+        if os.fspath(path) == str(record_path):
+            attempts += 1
+            raise PermissionError("access denied")
+        return original_remove(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "remove", remove)
+    with pytest.raises(PermissionError, match="access denied"):
+        await process._remove_survivor_identity(123, 1000.0)
+    assert attempts == 1
+    assert pid_path.exists() and record_path.exists()

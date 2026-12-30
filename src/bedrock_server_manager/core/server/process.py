@@ -22,6 +22,7 @@ from ...error import (
     ServerNotRunningError,
     ServerStartError,
     ServerStopError,
+    SystemError,
 )
 from ...logging import log_operation_error, prepare_server_log_path
 from ...utils.threads import run_in_thread
@@ -507,11 +508,18 @@ class ServerProcess:
             await self._wait_for_exit(process, timeout * 0.3)
         self._process = None
         self._publish_running(False)
+        await self._remove_survivor_identity(process.pid, created_at)
+        await self.server.set_status_in_config("STOPPED")
+
+    async def _remove_survivor_identity(
+        self, expected_pid: int, created_at: float
+    ) -> None:
+        """Remove only the stopped process's identity, retrying Windows file locks."""
 
         def remove_survivor_identity() -> None:
             record = system_process.read_process_record(self._record_path())
             if record is not None and (
-                record["pid"] != process.pid
+                record["pid"] != expected_pid
                 or abs(record["created_at"] - created_at) > 0.001
             ):
                 return
@@ -521,13 +529,27 @@ class ServerProcess:
             try:
                 with open(self.server.get_pid_file_path(), encoding="utf-8") as file:
                     pid = int(file.read().strip())
-                if pid == process.pid:
+                if pid == expected_pid:
                     os.remove(self.server.get_pid_file_path())
             except (FileNotFoundError, ValueError):
                 pass
 
-        await run_in_thread(remove_survivor_identity)
-        await self.server.set_status_in_config("STOPPED")
+        # A concurrent status probe or another reader may briefly hold a PID
+        # file open on Windows. Re-read both identities on every retry, rather
+        # than retrying an unconditional deletion of a potentially newer PID.
+        for attempt in range(6):
+            try:
+                await run_in_thread(remove_survivor_identity)
+                return
+            except (PermissionError, SystemError) as error:
+                cause = error.__cause__ if isinstance(error, SystemError) else error
+                if (
+                    not isinstance(cause, PermissionError)
+                    or getattr(cause, "winerror", None) not in (32, 33)
+                    or attempt == 5
+                ):
+                    raise
+                await asyncio.sleep(0.05 * 2**attempt)
 
     async def get_process_info(self) -> Optional[Dict[str, Any]]:
         if not await self.is_running():
