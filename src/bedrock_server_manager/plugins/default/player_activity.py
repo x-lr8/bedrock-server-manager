@@ -4,7 +4,7 @@ import asyncio
 import sqlite3
 import time
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -263,10 +263,10 @@ class ActivityStore:
             last_xuid = None
             end = 0.0
             daily: dict[str, float] = {}
-            chart_day = datetime.fromtimestamp(
+            chart_day = local_datetime(
                 chart_start if chart_start is not None else now, zone
             ).date()
-            last_day = datetime.fromtimestamp(now, zone).date()
+            last_day = local_datetime(now, zone).date()
             while chart_day <= last_day:
                 daily[chart_day.isoformat()] = 0
                 chart_day += timedelta(days=1)
@@ -284,7 +284,7 @@ class ActivityStore:
                     0.0, departed - max(end, joined)
                 )
                 end = max(end, departed)
-                day = datetime.fromtimestamp(departed, zone).date().isoformat()
+                day = local_datetime(departed, zone).date().isoformat()
                 if day in daily:
                     daily[day] += max(
                         0.0,
@@ -324,22 +324,30 @@ PERIODS = {
     "30d": "Last 30 days",
 }
 
+UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def local_datetime(value: float, zone: ZoneInfo) -> datetime:
+    """Convert without the platform C runtime's timestamp range restrictions."""
+    return (UNIX_EPOCH + timedelta(seconds=value)).astimezone(zone)
+
 
 def period_start(now: float, period: str, zone: ZoneInfo) -> float | None:
     if period == "all":
         return None
     days = {"today": 1, "7d": 7, "30d": 30}[period]
-    local = datetime.fromtimestamp(now, zone)
-    return (
+    local = local_datetime(now, zone)
+    midnight = (
         local.replace(hour=0, minute=0, second=0, microsecond=0)
         - timedelta(days=days - 1)
-    ).timestamp()
+    ).astimezone(timezone.utc)
+    return (midnight - UNIX_EPOCH).total_seconds()
 
 
 def timestamp(value: float | None, zone: ZoneInfo = ZoneInfo("UTC")) -> str:
     if value is None:
         return "—"
-    return datetime.fromtimestamp(value, zone).strftime("%Y-%m-%d %H:%M:%S")
+    return local_datetime(value, zone).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def duration(seconds: float | None) -> str:

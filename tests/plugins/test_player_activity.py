@@ -11,6 +11,8 @@ from bedrock_server_manager.plugins.default.player_activity import (
     ActivityStore,
     PluginSettings,
     dashboard,
+    period_start,
+    timestamp,
 )
 
 
@@ -179,6 +181,26 @@ def test_fleet_time_deduplicates_overlapping_sessions_and_marks_gap(tmp_path):
     store.transition(transition(4, "disconnected"), settings, 2000)
     assert store.report(settings, 2000, "")["totals"]["incomplete"] == 1
     assert store.report(settings, 2000, "")["totals"]["seconds"] == 800
+
+
+def test_chart_and_date_filter_cross_unix_epoch(tmp_path):
+    zone = ZoneInfo("America/Los_Angeles")
+    store = ActivityStore(tmp_path / "activity.sqlite3")
+    store.initialize()
+    settings = PluginSettings(servers=["test"])
+    store.transition(transition(1), settings, 1000)
+    store.transition(transition(2, "disconnected"), settings, 1600)
+
+    assert timestamp(-1, ZoneInfo("UTC")) == "1969-12-31 23:59:59"
+    assert period_start(1800, "today", zone) == -57600
+    report = store.report(settings, 1800, "", zone=zone)
+    assert len(report["daily"]) == 30
+    assert report["daily"][0] == {"day": "1969-12-02", "minutes": 0.0}
+    assert report["daily"][-1] == {"day": "1969-12-31", "minutes": 10.0}
+    assert report["totals"]["seconds"] == 600
+    today = store.report(settings, 1800, "", period="today", zone=zone)
+    assert today["daily"] == [{"day": "1969-12-31", "minutes": 10.0}]
+    assert today["totals"]["seconds"] == 600
 
 
 def test_global_dashboard_filters_dates_and_combines_players(tmp_path):
