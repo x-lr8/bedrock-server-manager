@@ -10,8 +10,8 @@ to `main`.
 | --- | --- | --- | --- |
 | custom.4 (released) | Network & Ports; World settings | Fleet view, configured overlap checks, editable network properties, saved deployment port pools and hostname, declared slot allocation, full Docker mapping, and copyable connection details; follow up with verified host bindings and richer transport-specific validation. Also add a safe world selector, explicit creation, copy-and-switch rename, and backed-up experiment edits. | Core for configuration and safety; optional future network diagnostics plugin. |
 | custom.5 (released) | World Import & recovery | Improve existing content import with validation, previews, local-player association and safe recovery of player data; pre-change backup and achievement-eligibility warnings where verifiable. | Core import, identity association, recovery and World Trash; scheduled world health reporting deferred to custom.6+. |
-| custom.6 (in development) | Separate frontend; World health & server diagnostics | Native UI migration into separate fork, on-demand offline world/player health checks, actionable startup/configuration and process diagnostics, fleet operation summaries and add-on dependency findings. | Core inspection and safety; optional scheduled diagnostic/advisory plugin. |
-| custom.7 | Server copying & player management | Streamline existing backup-based server copy workflow, unused-port selection, global player activity, safe inventory/XP/position inspection and explicit individual recovery. | Core copy, port allocation, identity and recovery; optional activity analytics plugin. |
+| custom.6 (DEV validated; unreleased) | Separate frontend; World health & server diagnostics | Native UI migration into separate fork, on-demand offline world/player health checks, actionable startup/configuration and process diagnostics, fleet operation summaries and add-on dependency findings. | Core inspection and safety; optional scheduled diagnostic/advisory plugin. |
+| custom.7 (in development) | Server copying & player management | Streamline existing backup-based server copy workflow, unused-port selection, global player activity, safe inventory/XP/position inspection and explicit individual recovery. | Core copy, port allocation, identity and recovery; optional activity analytics plugin. |
 | custom.8 | Storage, file editor & maintenance | Disk usage, dry-run selective cleanup, validation, syntax highlighting, search, diffs, archive operations and reversible configuration changes; fleet maintenance center using existing scheduling, lifecycle and backup APIs. | Core authorized operations and restore; optional configuration drift/history reporting plugin. |
 | custom.9 | Disaster recovery | Application-level backup inspection, recovery readiness and improved restore guidance; preserve offline recovery requirements and reuse backup engine. | Core backup/restore and permission checks; optional health reporting plugin. |
 | custom.10 | Plugin management, profiles & notifications | Per-plugin reload, dependencies and diagnostics, family-friendly vanilla presets, expanded pre-install/update add-on compatibility guidance and optional notification channels. | Core plugin controls, preset capabilities and safety; optional advisory and external notification plugins. |
@@ -302,3 +302,44 @@ activity history, add-on compatibility advice and external notifications opt-in
 plugins when supported by scoped APIs. A separate future in-game world navigator
 may use a Minecraft add-on with a BSM integration plugin; do not switch active
 worlds underneath connected players or share data across worlds automatically.
+
+## Custom.6 validation and deferred promotion
+
+DEV validation completed for workspace navigation, existing custom features,
+startup/backup diagnostics and offline world/player/pack reports on both small
+and large worlds. Fixed duplicate React keys between the World Health and
+Player Recovery panels and added a refresh/scan regression test. Both
+frontend workflows and all three backend workflows passed (including a retry
+of an intermittent Windows authentication throttle test). Validated pairing:
+backend `b9402c94c10b579d3aa9fbd1112c4b4d0a6c64bd`, frontend
+`ce3355e316037af60f05fa79482121fe05e5f369`. Keep main and production at
+custom.5 for now; custom.6 remains unreleased and carries forward to custom.7.
+
+## Custom.7 — guided copying and player management
+
+Phase 1 extends the existing backup inspector's Restore as a new server
+flow, as documented in the [BSM backup guide](https://bedrock-server-manager.readthedocs.io/en/latest/features/backups.html#restore-as-a-new-server).
+Inspect the archive before preparing a copy; show why full-directory or
+properties-less backups are ineligible, validate name/version/port inputs,
+and offer a read-only unused-pair suggestion using the existing Network &
+Ports deployment plan and registered server properties. Include the source
+server's reservations; decline suggestions when fleet data cannot be read
+or the declared pool is exhausted. The normal authorized prepare-copy API
+installs a stopped destination with a pinned archive and hands off to
+selective restore review, without automatic restoration or start. Suggestions
+are not atomic reservations or host reachability checks. Review copied LAN,
+custom transport mappings, names, access and script settings before starting.
+No new backend API or plugin is required for this UI enhancement.
+
+Follow-up core/UI work: strengthen backend allocation/concurrency and
+copied network configuration validation; improve fleet player inspection,
+identity resolution only when supported by verified evidence, slot-based
+inventory/armor/ender chest display, formatted health, dimension names and
+copyable coordinates. Plan comparison between worlds/backups and locally
+exportable reports with optional identifier redaction. Any individual recovery
+must be explicit, stopped-state, verified-backup-protected and non-overwriting;
+never infer account ownership from inventory or UUID resemblance alone.
+Optional Player Activity remains a separate opt-in plugin with configurable
+local retention using existing lifecycle/player evidence, not a live LevelDB
+editor or duplicate canonical player database. Scheduled health and external
+notifications remain optional plugins. Test each phase in DEV before promotion.
