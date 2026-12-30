@@ -1,12 +1,13 @@
 """Diagnostics require an admin, stopped state and an unchanged server."""
 
-from unittest.mock import AsyncMock, Mock
+import os
 from pathlib import Path
 from types import SimpleNamespace
-
-from .test_world_settings import create_world
+from unittest.mock import AsyncMock, Mock
 
 from bedrock_server_manager.core.server import world_health
+
+from .test_world_settings import create_world
 
 
 async def test_health_requires_stopped_admin_and_never_changes_world(
@@ -73,6 +74,14 @@ async def test_pack_cleanup_requires_admin_stopped_and_verified_backup(
         "confirmed": True,
     }
     assert (await auth_client.post(url, json=body)).status_code == 403
+    if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
+        response = await admin_auth_client.post(url, json=body)
+        assert response.status_code == 501, response.text
+        backup.assert_not_awaited()
+        verify.assert_not_awaited()
+        copy.assert_not_called()
+        assert await server.properties.get_server_property("level-name") == "Original"
+        return
     assert (await admin_auth_client.post(url, json=body)).status_code == 409
     copy.assert_not_called()
     verify.return_value = SimpleNamespace(status="verified")
