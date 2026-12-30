@@ -1,0 +1,13 @@
+# Only the inputs explicitly copied by Dockerfile are needed in the context.
+**
+!Dockerfile
+!.dockerignore
+!pyproject.toml
+!README.md
+!LICENSE
+!frontend-revision.txt
+!docker-entrypoint.sh
+!src/
+!src/**
+**/__pycache__/
+**/*.py[cod]

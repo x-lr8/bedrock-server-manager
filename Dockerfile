@@ -1,6 +1,10 @@
+# syntax=docker/dockerfile:1
+
 # Build the tested immutable frontend revision from the separate fork.
 FROM node:24-bookworm-slim AS frontend-builder
 WORKDIR /frontend
+# DEV supplies a UTC day so security/package refreshes are not cached indefinitely.
+ARG BSM_SECURITY_REFRESH=local
 RUN apt-get update && \
     apt-get install -y --no-install-recommends git ca-certificates && \
     rm -rf /var/lib/apt/lists/*
@@ -13,35 +17,36 @@ RUN set -eu; \
     git fetch --depth 1 origin "$revision"; \
     git checkout --detach FETCH_HEAD; \
     test "$(git rev-parse HEAD)" = "$revision"
-RUN \
-    npm ci --no-audit --no-fund && \
-    npm run api:check && \
-    npm run test --workspace=bsm-frontend -- tests/unit/pages/ServerOperationHealth.test.jsx tests/unit/pages/WorldHealth.test.jsx tests/unit/pages/PlayerRecovery.test.jsx tests/unit/pages/WorldImport.test.jsx tests/unit/pages/WorldSettings.test.jsx tests/unit/pages/NetworkPorts.test.jsx tests/unit/pages/ServerProperties.test.jsx tests/unit/pages/GlobalPlayers.test.jsx tests/unit/pages/AccessControl.test.jsx tests/unit/pages/FileManager.test.jsx tests/unit/pages/Overview.test.jsx tests/unit/components/Sidebar.test.jsx tests/unit/pages/ServerConfig.test.jsx tests/unit/pages/Backups.test.jsx tests/unit/pages/Monitor.test.jsx tests/unit/pages/Content.test.jsx tests/unit/pages/OnlinePlayers.test.jsx && \
+RUN --mount=type=cache,target=/root/.npm,sharing=locked npm ci --no-audit --no-fund
+RUN npm run api:check && \
+    npm run test --workspace=bsm-frontend -- tests/unit/pages/ServerOperationHealth.test.jsx tests/unit/pages/WorldHealth.test.jsx tests/unit/pages/PlayerRecovery.test.jsx tests/unit/pages/WorldImport.test.jsx tests/unit/pages/WorldSettings.test.jsx tests/unit/pages/NetworkPorts.test.jsx tests/unit/pages/ServerProperties.test.jsx tests/unit/pages/GlobalPlayers.test.jsx tests/unit/pages/AccessControl.test.jsx tests/unit/pages/FileManager.test.jsx tests/unit/pages/Overview.test.jsx tests/unit/components/Sidebar.test.jsx tests/unit/pages/ServerConfig.test.jsx tests/unit/pages/Backups.test.jsx tests/unit/pages/Monitor.test.jsx tests/unit/pages/Content.test.jsx tests/unit/pages/OnlinePlayers.test.jsx tests/unit/pages/PluginSettings.test.jsx tests/unit/pages/DynamicPage.test.jsx && \
     npm run build:editable
 
 # Stage 2: Python Build
 FROM python:3.14-slim AS python-builder
 WORKDIR /app
-COPY pyproject.toml README.md LICENSE ./
-COPY src/ ./src/
-
+ARG BSM_SECURITY_REFRESH=local
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get full-upgrade -y && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-RUN pip install --upgrade pip build
+RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked pip install --upgrade pip build
+# Build the independent, pinned frontend wheel before copying backend sources.
+COPY --from=frontend-builder /frontend/python/ /frontend-python/
+RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked SETUPTOOLS_SCM_PRETEND_VERSION=1.4.0 python -m build --wheel --outdir /app/dist /frontend-python
+COPY pyproject.toml README.md LICENSE ./
+COPY src/ ./src/
 ARG APP_VERSION=0.0.0
 ENV SETUPTOOLS_SCM_PRETEND_VERSION=${APP_VERSION}
-RUN python -m build
-COPY --from=frontend-builder /frontend/python/ /frontend-python/
-RUN SETUPTOOLS_SCM_PRETEND_VERSION=1.4.0 python -m build --wheel --outdir /app/dist /frontend-python
+RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked python -m build
 
 # Stage 3: Final Python Application
 FROM python:3.14-slim
 WORKDIR /app
 # Install system dependencies and upgrade to patch vulnerabilities
 # gcc supports dependencies without prebuilt wheels; database extras use pure-Python/binary drivers.
+ARG BSM_SECURITY_REFRESH=local
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get full-upgrade -y && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc libcurl4 && \
@@ -52,8 +57,8 @@ RUN apt-get update && \
 COPY --from=python-builder /app/dist/ /app/dist/
 
 # Install both local wheels so the paired fork UI is used instead of PyPI frontend.
-RUN pip install --upgrade pip && \
-    pip install --upgrade --force --no-cache-dir $(ls /app/dist/bedrock_server_manager-*.whl)[mysql,mariadb,postgresql] /app/dist/bsm_frontend-*.whl && \
+RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked pip install --upgrade pip && \
+    pip install --upgrade --force $(ls /app/dist/bedrock_server_manager-*.whl)[mysql,mariadb,postgresql] /app/dist/bsm_frontend-*.whl && \
     rm -rf /app/dist
 
 # Fail the image build on a backend/frontend API contract mismatch.
@@ -63,7 +68,7 @@ RUN python -c 'from bedrock_server_manager.web.contract import main; main()' --c
     rm /tmp/frontend-openapi.json
 
 # Bedrock-compatible recovery engine; use prebuilt wheels, never a generic LevelDB.
-RUN pip install --no-cache-dir --only-binary=:all: amulet-leveldb==1.1.1 && \
+RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked pip install --only-binary=:all: amulet-leveldb==1.1.1 && \
     python -c "from leveldb import LevelDB, CompressionType; assert CompressionType.ZlibRawCompression"
 
 # Set default environment variables
