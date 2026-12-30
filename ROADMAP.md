@@ -402,9 +402,9 @@ Validated the paired Phase 2 frontend and backend `c64e8f3f1820563fe16f69f93778b
 
 ## Custom.7 Phase 3 — player directory and offline inspection
 
-Audit: upstream already provides the global Gamertag/XUID directory, log scan and scheduling, current observed players through authorized fleet summaries, and per-server access/online player management. Reuse these instead of creating a parallel player database or log scanner. The frontend adds local directory filtering and an observed fleet-presence table; unavailable/offline/stopped presence is distinct from zero observed players. No new activity persistence or transfer commands.
+Audit: upstream already provides the global Gamertag/XUID directory, log scan and scheduling, current observed players through authorized fleet summaries, and per-server access/online player management. Reuse these instead of creating a parallel player database or log scanner. The frontend adds local directory filtering and an observed fleet-presence table; unavailable/offline/stopped presence is distinct from zero observed players. No new core activity persistence or transfer commands.
 
-The existing offline World Health and Player Recovery endpoints gain an optional nullable `slot` on each supported item, read from the existing NBT compound only. Missing or invalid slot data remains unknown; no slot inferred from list order. No database migration, new permissions, write path, change to recovery fields, or change to stopped-server/copy/verified backup safeguards. Both views share an inspector with recorded slot labels, hotbar indication, dimension names, rounded health and copyable displayed coordinates. Identity references remain unverified; no automatic cross-world or Gamertag matching. Report comparison/export, offhand detail and broader explicit recovery are future work; historical join/leave/session analysis remains an opt-in scoped Player Activity plugin rather than core. DEV acceptance pending; preserve all existing functionality and data, main remains unchanged.
+The existing offline World Health and Player Recovery endpoints gain an optional nullable `slot` on each supported item, read from the existing NBT compound only. Missing or invalid slot data remains unknown; no slot inferred from list order. No database migration, new permissions, write path, change to recovery fields, or change to stopped-server/copy/verified backup safeguards. Both views share an inspector with recorded slot labels, hotbar indication, dimension names, rounded health and copyable displayed coordinates. Identity references remain unverified; no automatic cross-world or Gamertag matching. Report comparison/export, offhand detail and broader explicit recovery are future work; historical join/leave/session analysis remains an opt-in scoped Player Activity plugin rather than core. DEV feature acceptance completed; see the dated acceptance record below. Main remains unchanged.
 
 ## Production acceptance and post-release migration improvements (DEV)
 
@@ -500,7 +500,7 @@ This belongs in core plus frontend, not an optional plugin.
 
 ## World settings layout refresh (DEV)
 
-Move World settings below the complete Properties form, collapsed by default with the active world visible in the summary. Independently collapse world management, trash, import, diagnostics, recovery, and experiments. Use consistent theme-aware controls, compact action rows, responsive wrapping and aligned experiment toggles. Preserve drafts when collapsing, existing status/permission/confirmation checks, and every API operation; no backend or data migration is needed. DEV acceptance pending.
+Move World settings below the complete Properties form, collapsed by default with the active world visible in the summary. Independently collapse world management, trash, import, diagnostics, recovery, and experiments. Use consistent theme-aware controls, compact action rows, responsive wrapping and aligned experiment toggles. Preserve drafts when collapsing, existing status/permission/confirmation checks, and every API operation; no backend or data migration is needed. DEV layout acceptance completed; see the dated acceptance record below.
 
 
 ## Player Activity & Playtime (planned DEV feature)
@@ -577,5 +577,35 @@ settings and page, connect/reconnect/disconnect, server restart, multiple
 servers, reload, privacy, and unchanged existing data. Future additions:
 local timezone and date/player filters, explicit lifecycle timeline,
 CSV/export/delete controls, delegated server-scoped access and opt-in bounded
-log backfill. Custom.7 phase 3 and world layout/import acceptance remain open.
+log backfill. Custom.7 Phase 3 and world layout/import feature acceptance is complete.
 No main or production deployment.
+
+
+## Custom.7 Phase 3 — DEV acceptance completed (2026-12-30)
+
+Operator verified on backend `1e3cab5de38caea86287b788edfd0031332018a3`
+(version `4.1.1+dev.1e3cab5de38c`) with the existing pinned frontend
+`03e65a3156a140aeeb7748de977617f2d2b6be61`. All five corresponding
+backend/frontend workflows completed successfully.
+
+- Passed: collapsed World Settings layout and independent subpanels; global
+  player directory filtering and correct observed fleet presence.
+- Passed: read-only inventory/slot and player diagnostics on both DEV servers.
+- Passed: settings-only and settings-plus-active-world backup creation and
+  verification; world import completed and duplicate-name protection worked.
+- Passed: archive preview and offline diagnostics detected both unavailable
+  pack references. Cleanup created a separate inactive world and verified
+  safety backup; the original retained both references, the cleaned copy had
+  none, and existing player data remained unchanged before startup.
+- Passed: controlled imported-player recovery into a new inactive copy;
+  verified backup, diagnostic comparison and in-game inventory/XP restoration
+  with other player data preserved.
+- Passed: final operator regression and cleanup; both original DEV servers
+  running, gameplay working and final backups verified. No production changes.
+
+Phase 3 manual feature acceptance is complete. This is not a claim that an
+actual timeout, stale concurrent request or crash was reproduced in the
+manual session. Player Activity phase 1 manual acceptance is the next DEV
+gate (enable/configure, observe joins/disconnects, multi-server isolation,
+history persistence and permissions). Keep main and production unchanged;
+private server installation templates and other future work remain planned.
