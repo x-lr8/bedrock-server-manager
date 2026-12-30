@@ -21,6 +21,15 @@ class AppState:
     scheduler: SchedulerState = field(default_factory=SchedulerState)
     _lock: Optional[asyncio.Lock] = field(default=None, init=False, repr=False)
 
+    _copy_lock: Optional[asyncio.Lock] = field(default=None, init=False, repr=False)
+
+    @property
+    def copy_lock(self) -> asyncio.Lock:
+        """Serialize clone preparations without holding the persistence lock."""
+        if self._copy_lock is None:
+            self._copy_lock = asyncio.Lock()
+        return self._copy_lock
+
     @property
     def lock(self) -> asyncio.Lock:
         """Return or initializes an asyncio.Lock for atomic state mutations across tasks."""

@@ -266,7 +266,20 @@ async def test_prepare_new_server_remaps_ports_without_restoring_source(
     )
 
     server = populated_server
+    await server.properties.set_server_property("transport", "nethernet")
+    await server.properties.set_server_property("server-udp-ports", "25000:19132")
+    await server.properties.set_server_property("enable-lan-visibility", "true")
+    await server.configuration.update("custom.bsm_display_name", "Original display")
+    await server.configuration.update("custom.other_setting", "preserved")
+    await server.settings.set(
+        "custom.network_port_plan",
+        {
+            "hostname": "example.invalid",
+            "pools": [{"containerStart": "19142", "hostStart": "25042", "count": "2"}],
+        },
+    )
     snapshot = await server.backups.create_snapshot()
+    original_archive = server.backups.resolve_backup(snapshot.backup_id).read_bytes()
     original = Path(server.paths.server_properties_path).read_bytes()
     production_install = install.install_new_server
     archive = dummy_server_zip(target_dir=tmp_path)
@@ -292,6 +305,25 @@ async def test_prepare_new_server_remaps_ports_without_restoring_source(
     )
     target = app_context.get_server("recovered")
     assert not await target.is_running()
+    assert await target.properties.get_server_property("server-port") == "19142"
+    assert await target.properties.get_server_property("server-portv6") == "19143"
+    assert (
+        await target.properties.get_server_property("enable-lan-visibility") == "false"
+    )
+    assert await target.properties.get_server_property("server-name") == "recovered"
+    # Another preparation must not reuse the ports even before restoration.
+    with pytest.raises(BackupRestoreError, match="not used"):
+        await prepare_backup_copy(
+            PrepareBackupCopyRequest(
+                server_name=server.server_name,
+                backup_id=snapshot.backup_id,
+                target_server="second_copy",
+                server_port=19142,
+                server_portv6=19143,
+            ),
+            app_context=app_context,
+        )
+    assert app_context.state.servers.get("second_copy") is None
     assert Path(server.paths.server_properties_path).read_bytes() == original
     inspected = await target.backups.inspect_snapshot(prepared.backup_id)
     assert inspected.manifest.source_server == server.server_name
@@ -306,6 +338,23 @@ async def test_prepare_new_server_remaps_ports_without_restoring_source(
         "server-portv6=19143" in Path(target.paths.server_properties_path).read_text()
     )
     assert not target.configuration.snapshot().autostart
+    assert target.configuration.snapshot().custom.get("bsm_display_name") is None
+    assert target.configuration.snapshot().custom["other_setting"] == "preserved"
+    assert await target.properties.get_server_property("server-name") == "recovered"
+    assert (
+        await target.properties.get_server_property("server-udp-ports") == "25042:19142"
+    )
+    assert (
+        await target.properties.get_server_property("enable-lan-visibility") == "false"
+    )
+    assert (
+        server.configuration.snapshot().custom["bsm_display_name"] == "Original display"
+    )
+    assert (
+        server.backups.resolve_backup(snapshot.backup_id).read_bytes()
+        == original_archive
+    )
+    assert Path(server.paths.server_properties_path).read_bytes() == original
     assert (
         Path(target.paths.server_dir) / "worlds" / "Bedrock level" / "level.dat"
     ).is_file() or any((Path(target.paths.server_dir) / "worlds").rglob("level.dat"))
